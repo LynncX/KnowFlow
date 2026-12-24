@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.knowflow/
+/.context/
+/.temp/
+/undefined/
+/node_modules/
+/coverage/
+*.log

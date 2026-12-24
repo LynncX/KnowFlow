@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>知序 · KnowFlow</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><h1>知序 · KnowFlow</h1><p>从你的资料中找到下一段值得学的内容。</p></header>
+<main>
+<p id="status" role="status" aria-live="polite">加载中…</p>
+<section>
+<h2>导入资料</h2>
+<form id="upload"><label>PDF 或视频 <input id="file" type="file" accept=".pdf,.mp4,.webm" required></label><button>导入</button></form>
+<p class="hint">PDF（最多 250 页）或 MP4（H.264）、WebM，单文件最多 512 MiB。可给视频补充 SRT/VTT 字幕；没有字幕时 AI 只看画面。</p>
+<ul id="library"></ul>
+</section>
+<section>
+<h2>我的学习目标</h2>
+<form id="plan-form">
+<label>个人背景 <input id="background" maxlength="300" placeholder="例如：大二计算机专业"></label>
+<label>已有基础 <textarea id="level" maxlength="700" rows="2" placeholder="例如：会 Python，但不了解数据结构"></textarea></label>
+<label>可用时间 <input id="budget" maxlength="100" placeholder="例如：今天 45 分钟"></label>
+<label>我想学 <textarea id="goal" required maxlength="1500" rows="2" placeholder="例如：理解堆的性质并能手写堆排序"></textarea></label>
+<p class="hint">勾选上方资料后生成路径。使用 AI 时，填写的背景与目标、相关资料文本或图片会发送给 DeepSeek；请勿上传敏感资料。</p>
+<button id="generate" data-ai>生成推荐路径</button>
+</form>
+<details open><summary>推荐路径</summary><p id="plan-note"></p><ol id="steps"></ol></details>
+</section>
+<section id="study" hidden>
+<h2 tabindex="-1" id="study-title">开始学习</h2>
+<p id="anchor"></p>
+<div id="pdf-tools" hidden><button type="button" id="prev">上一页</button> <button type="button" id="next">下一页</button> · <a id="pdf-original" target="_blank" rel="noopener">打开原 PDF</a></div>
+<div id="viewer"></div>
+<h3>问 AI / 检测题</h3>
+<p class="hint">以当前 PDF 页或视频播放位置为准，而不是固定在推荐起点。</p>
+<form id="ask-form"><label>问题 <input id="question" maxlength="1500" required placeholder="例如：这段里的例子为什么成立？"></label><button data-ai>提问</button></form>
+<button id="quiz" data-ai>生成 3 道检测题</button>
+<div id="answer" aria-live="polite"></div>
+<div id="questions"></div>
+</section>
+</main>
+</body>
+</html>
