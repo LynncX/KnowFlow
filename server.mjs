@@ -15,6 +15,7 @@ import { learn } from './learning.mjs';
 import { defaultSkill, suggestions } from './skills.mjs';
 import { learnerId, openPractice } from './practice.mjs';
 import { createPageCache } from './page-cache.mjs';
+import { generateQuestions } from './custom-questions.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const types = { '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/mp4' };
@@ -107,6 +108,24 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
     await rename(target + '.tmp', target);
     library.set(item.id, item);
   }
+  function model(provider) {
+    if (provider?.preset !== undefined) {
+      return presets.get(provider.preset)?.run ?? fail(400, '模型预设不存在，请刷新页面。');
+    }
+    if (provider !== undefined) return createAI(provider);
+    if (aiEnabled && complete) return complete;
+    fail(503, '请展开模型设置，配置服务地址和模型。');
+  }
+
+  async function generate(draft, provider) {
+    if (generating || writing) fail(409, '另一个任务正在运行，请稍后重试。');
+    generating = true;
+    try {
+      return await generateQuestions({ ...draft, item: get(draft.source.id), image: pages.get,
+        pathOf, complete: model(provider) });
+    } finally { generating = false; }
+  }
+
   const server = createServer({ requestTimeout: 300_000 }, async (req, res) => {
     try {
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -141,7 +160,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       if (method === 'GET' && (p === '/api/practice' || p === '/api/reviews' || session)) {
         const query = url.searchParams, learner = query.get('learner') ?? 'me';
         const skill = query.get('skill') ?? undefined;
-        if (p === '/api/reviews') return json(res, 200, practice.reviews(learner, undefined, skill));
+        if (p === '/api/reviews') return json(res, 200, practice.reviews(learner, skill));
         if (session) return json(res, 200, practice.detail(learner, session[1]));
         const view = query.get('view');
         if (view === 'summary') {
@@ -153,11 +172,22 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         if (view === 'bindings') return json(res, 200, practice.bindings(learner, query.get('source'), skill));
         return json(res, 200, practice.overview(learner));
       }
-      if (method === 'POST' && ['/api/practice', '/api/attempts', '/api/retests'].includes(p)) {
-        const data = await body(req);
+      if (method === 'POST' && ['/api/practice', '/api/attempts', '/api/retests', '/api/topics'].includes(p)) {
+        const data = await body(req, 24_000);
         if (writing) fail(409, '资料正在更新，请稍后重试。');
         if (p === '/api/attempts') return json(res, 200, practice.submit(data));
-        if (p === '/api/retests') return json(res, 200, practice.retest(data));
+        if (p === '/api/topics') {
+          const draft = practice.prepareTopic(get(data.id), data);
+          const questions = await generate(draft, data.provider);
+          return json(res, 201, practice.saveTopic(draft, questions));
+        }
+        if (p === '/api/retests') {
+          // Existing sessions and built-in variants require no model call.
+          const result = practice.retest(data);
+          if (!result.generate) return json(res, 200, result);
+          const questions = await generate(result.generate, data.provider);
+          return json(res, 200, practice.retest(data, questions));
+        }
         return json(res, 201, practice.startSort(get(data.id), data));
       }
       if (method === 'GET' && p === '/api/library') return json(res, 200, {
@@ -191,12 +221,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         generating = true;
         try {
           const data = await body(req, 24_000);
-          let run = aiEnabled && complete;
-          if (data.provider?.preset !== undefined) {
-            run = presets.get(data.provider.preset)?.run;
-            if (!run) fail(400, '模型预设不存在，请刷新页面。');
-          } else if (data.provider !== undefined) run = createAI(data.provider);
-          if (!run) fail(503, '请展开模型设置，配置服务地址和模型。');
+          const run = model(data.provider);
           const gradedQuiz = p === '/api/quiz' && data.learner !== undefined;
           if (gradedQuiz) learnerId(data.learner);
           const result = await learn(p.slice(5), data, {

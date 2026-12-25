@@ -49,6 +49,7 @@ function updateModel() {
   $('endpoint').placeholder = custom?.protocol === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1';
   $('model-label').textContent = custom ? custom.preset || custom.model || '待填写' : aiEnabled ? '服务端默认' : '未配置';
   const ready = custom ? custom.preset || (custom.model && custom.baseUrl && $('endpoint').validity.valid) : aiEnabled;
+  $('topic-provider-note').hidden = Boolean(ready);
   for (const control of document.querySelectorAll('[data-ai]')) {
     control.disabled = Boolean(busy) || !ready;
     control.title = ready ? '' : '请在模型设置中选择预设或填写服务地址和模型 ID';
@@ -110,7 +111,7 @@ const source = item => '/api/media/' + item.id;
 const practice = createPractice({
   $, el, button, request, post, task, status, isBusy: () => Boolean(busy), start, closeStudy, clock,
   findItem: id => items.find(item => item.id === id), currentPage: () => active?.page,
-  reading: id => active?.item.id === id,
+  reading: id => active?.item.id === id, provider,
   async refreshLibrary() {
     ({ items } = await request('/api/library'));
     renderLibrary();
@@ -293,6 +294,23 @@ function context() {
   return { provider: provider(), id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
     at: active.item.kind === 'pdf' ? `第 ${active.page} 页` : clock(time) };
 }
+$('topic-existing').onchange = () => {
+  const existing = Boolean($('topic-existing').value);
+  $('topic-name').hidden = existing;
+  $('topic-title').required = !existing;
+  $('create-topic').textContent = existing ? '再次诊断' : '生成诊断题';
+};
+$('custom-topic').onsubmit = event => {
+  event.preventDefault();
+  void task('正在根据原课生成诊断题…', async () => {
+    const { id, page, time, provider } = context();
+    const skill = $('topic-existing').value;
+    const session = await post('/api/topics', { id, page, time, provider, learner: practice.learner(),
+      ...(skill ? { skill } : { title: $('topic-title').value }) });
+    $('topic-title').value = '';
+    await practice.accept(session);
+  }, '题目已保存，提交后按作答情况继续。');
+};
 $('ask-form').onsubmit = event => {
   event.preventDefault();
   void task('AI 正在回答…', async () => {
@@ -306,6 +324,22 @@ $('quiz').onclick = () => void task('AI 正在出题…', async () => {
   $('questions').textContent = result.insufficient || '';
   if (!result.insufficient) await practice.accept(result);
 }, '检测题已更新。');
+function openTopicSource() {
+  const params = new URLSearchParams(location.search);
+  const item = items.find(i => i.id === params.get('source'));
+  const pdf = item?.kind === 'pdf';
+  const value = params.get(pdf ? 'page' : 'time');
+  const position = Number(value);
+  window.history.replaceState(null, '', location.pathname);
+  if (!item || !value?.trim() || !Number.isFinite(position) || (pdf
+    ? !Number.isInteger(position) || position < 1 || position > item.pages
+    : position < 0 || position > item.duration)) {
+    return status('原资料或位置已失效，请在资料库重新选择。', true);
+  }
+  start(item, pdf ? { page: position } : { start: position }, false);
+  $('custom-topic').scrollIntoView({ block: 'center' });
+  $('topic-title').focus({ preventScroll: true });
+}
 void task('正在加载资料库…', async () => {
   const library = await request('/api/library');
   ({ items, aiEnabled } = library);
@@ -321,5 +355,6 @@ void task('正在加载资料库…', async () => {
   $('model-settings').open = !aiEnabled;
   await practice.load();
 }, '资料库已加载。').then(() => {
+  if (location.hash === '#custom-topic' && !$('status').classList.contains('error')) openTopicSource();
   if (!aiEnabled && !$('status').classList.contains('error')) status('离线可导入课件、完成排序练习并回看原页。使用 AI 前请在模型设置中选择连接方式。');
 });

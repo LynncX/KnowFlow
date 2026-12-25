@@ -51,6 +51,8 @@ function stabilityFeedback(correct, { definition, exchange }) {
   return { reason, pages };
 }
 
+export const promptKey = prompt => prompt.normalize('NFKC').replace(/\s+/gu, '');
+
 export const defaultSkill = 'selection-sort-stability';
 const catalog = [
   {

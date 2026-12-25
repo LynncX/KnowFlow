@@ -2,7 +2,7 @@ import { createHistory } from './history.js';
 
 // The server owns the question version, grading, and the link to the imported file.
 export function createPractice({ $, el, button, request, post, task, status, isBusy,
-    start, closeStudy, clock, currentPage, reading, findItem, refreshLibrary }) {
+    start, closeStudy, clock, currentPage, reading, provider, findItem, refreshLibrary }) {
   const panel = $('exercise'), picker = $('learner');
   const stages = { first: '待作答', followup: '待追问', done: '已完成' };
   const time = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
@@ -85,15 +85,17 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       }
     }, done, 'practice');
   }
-  function startAssessment(sessionId) {
-    write('正在准备新题…', '/api/retests', { learner: owner, sessionId }, '新题已保存，答完三项后一起提交。');
+  function startAssessment(sessionId, point) {
+    const data = { learner: owner, sessionId, skill: point.id };
+    if (point.custom) data.provider = provider();
+    write('正在准备新题…', '/api/retests', data, '新题已保存，答完三项后一起提交。');
   }
 
   function queueAction(point) {
     const pending = point.tasks[0];
     if (point.activeId) return primary('继续未完成的题组', () => navigate(point.activeId));
     if (!pending?.ready) return null;
-    return primary(pending.kind === 'retry' ? '换一组重练' : '开始次日复习', () => startAssessment(pending.sessionId));
+    return primary(pending.kind === 'retry' ? '换一组重练' : '开始次日复习', () => startAssessment(pending.sessionId, point));
   }
 
   function renderPoint(point) {
@@ -132,11 +134,18 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       link.className = 'link';
       area.append(link);
       if (!action && !pending?.available && diagnosis.available && !diagnosis.childId && diagnosis.stage === 'done') {
-        area.append(primary('开始换例复测', () => startAssessment(diagnosis.sessionId)));
+        area.append(primary('开始换例复测', () => startAssessment(diagnosis.sessionId, point)));
       }
     }
     if (!diagnosis?.available) {
-      const choose = button('选择课件开始', () => {
+      const choose = button(point.custom ? '从其他资料重新诊断' : '选择课件开始', () => {
+        if (point.custom) {
+          $('topic-existing').value = point.id;
+          $('topic-existing').onchange();
+          $('materials').scrollIntoView({ block: 'start' });
+          status('请预览新资料，选定原页或视频位置，再点「再次诊断」。');
+          return;
+        }
         preferred = point.id;
         $('materials').scrollIntoView({ block: 'start' });
         $('sample').focus({ preventScroll: true });
@@ -148,8 +157,20 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     return area;
   }
 
+  function syncTopics() {
+    history.setTopics(review.skills);
+    const picker = $('topic-existing'), selected = picker.value;
+    const custom = review.skills.filter(s => s.custom);
+    if (picker.options.length !== custom.length + 1 || custom.some((s, i) => s.id !== picker.options[i + 1].value)) {
+      picker.replaceChildren(new Option('新建知识点', ''), ...custom.map(s => new Option(s.title, s.id)));
+      picker.value = custom.some(s => s.id === selected) ? selected : '';
+      picker.onchange();
+    }
+  }
+
   function renderQueue() {
     queueAvailable = true;
+    syncTopics();
     $('review-state').replaceChildren(...review.skills.map(renderPoint));
     const next = $('next-step');
     if (next) renderNext(next, current);
@@ -225,14 +246,14 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       const action = queueAction(point);
       if (action) target.append(action);
       else target.append(hint('下一次复习将于 ' + dateLabel(pending.dueAt) + ' 开放。'));
-    } else if (session.kind === 'sort') {
-      target.append(primary('开始换例复测 →', () => startAssessment(session.sessionId)),
-        hint('两组推演和一个理由，首次全对才进入次日复习。'));
+    } else if (session.kind === 'sort' || session.kind === 'diagnosis') {
+      target.append(primary('开始换例复测 →', () => startAssessment(session.sessionId, point)),
+        hint(point.custom ? '使用原课证据生成三道新题，首次全对后安排次日复习。' : '两组推演和一个理由，首次全对才进入次日复习。'));
     }
   }
 
   async function configure(item, confirmed, skill = preferred) {
-    const point = topic(skill) ?? review?.skills[0];
+    const point = topic(skill)?.custom ? review.skills[0] : topic(skill) ?? review?.skills[0];
     if (!point) return status('请先重新读取作答记录。', true);
     preferred = point.id;
     const token = ++selection;
@@ -253,7 +274,7 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     const choose = el('select'), label = el('label', '诊断内容');
     label.className = 'topic-picker';
     choose.id = 'practice-skill';
-    choose.append(...review.skills.map(s => new Option(s.title, s.id)));
+    choose.append(...review.skills.filter(s => !s.custom).map(s => new Option(s.title, s.id)));
     choose.value = point.id;
     choose.onchange = () => {
       choose.disabled = true;
@@ -308,7 +329,8 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     const questions = correction ? session.attempts[0].questions : session.questions;
     if (followup) panel.append(el('p', '首题答错了。请再判断下面两步，看看先回看哪里。'));
     if (assessment) panel.append(hint(correction ? '请改选后提交。订正单独记录，不改变首次成绩和复习安排。'
-      : '独立完成两组推演，再选择理由。提交后才显示答案与交换步骤。'));
+      : session.custom ? '独立完成三道新题，提交后可查看解析。'
+        : '独立完成两组推演，再选择理由。提交后才显示答案与交换步骤。'));
     const groups = questions.map((question, index) => {
       const field = el('fieldset');
       field.append(el('legend', (assessment ? (index + 1) + '. ' : '') + question.prompt));
@@ -375,7 +397,8 @@ export function createPractice({ $, el, button, request, post, task, status, isB
         const row = el('div');
         row.className = first.correct[i] ? 'pass' : 'miss';
         const change = correction ? ' · 订正' + (correction.correct[i] ? '正确' : '错误') : '';
-        row.append(el('strong', ['第一组', '第二组', '理由'][i] + (first.correct[i] ? '正确' : '需核对') + change), hint(q.explanation));
+        const label = session.custom ? '第 ' + (i + 1) + ' 题' : ['第一组', '第二组', '理由'][i];
+        row.append(el('strong', label + (first.correct[i] ? '正确' : '需核对') + change), hint(q.explanation));
         feedback.append(row);
       });
       panel.append(feedback);
@@ -396,7 +419,14 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     }
     const actions = el('div');
     actions.className = 'actions';
-    for (const page of new Set([...recommended, pages.definition, pages.exchange])) {
+    if (session.custom) {
+      const { page, time } = session.source;
+      const where = page ? '第 ' + page + ' 页' : clock(time);
+      const revisit = reveal => start(item, { page, start: time, title: '回看出题位置 · ' + where }, reveal);
+      actions.append(primary('回看出题位置 · ' + where, () => revisit(true)));
+      if (recommendation?.revisit || session.attempts[0].outcome?.level === 'needs_work') revisit(false);
+    }
+    for (const page of session.custom ? [] : new Set([...recommended, pages.definition, pages.exchange])) {
       const index = recommended.indexOf(page);
       const prefix = index === 0 ? '先看' : index > 0 ? '再看' : '自选';
       const link = button(prefix + ' · ' + titleFor(page) + ' · 第 ' + page + ' 页', () => open(page, true));
@@ -413,7 +443,14 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       correct.id = 'correct';
       actions.append(correct);
     }
-    if (session.kind === 'sort' || session.attempts[0].outcome.level === 'verified') {
+    if (session.custom) {
+      actions.append(button('再次诊断', () => {
+        $('topic-existing').value = session.skill;
+        $('topic-existing').onchange();
+        start(item, { page: session.source.page, start: session.source.time });
+        $('create-topic').scrollIntoView({ block: 'center' });
+      }));
+    } else if (session.kind === 'sort' || session.attempts[0].outcome.level === 'verified') {
       actions.append(button('新一轮练习', () => configure(item, session.pages, session.skill)));
     }
     const next = el('div');
@@ -421,7 +458,7 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     next.dataset.id = session.sessionId;
     renderNext(next, session);
     panel.append(actions, next);
-    if (recommended.length) open(recommended[0], false);
+    if (!session.custom && recommended.length) open(recommended[0], false);
   }
 
   function showSession(session) {
@@ -502,6 +539,12 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     if (data.sessions.some(s => s.available && !findItem(s.source.id))) await refreshLibrary();
     if (token !== selection) return;
     revision++;
+    if (learner !== owner) {
+      preferred = null;
+      $('topic-title').value = '';
+      $('topic-existing').value = '';
+      $('topic-existing').onchange();
+    }
     owner = learner;
     picker.value = owner;
     review = data.review;

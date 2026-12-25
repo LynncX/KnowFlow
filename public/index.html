@@ -49,6 +49,14 @@
 <p id="anchor"></p>
 <div id="pdf-tools" hidden><button type="button" id="prev">上一页</button> <button type="button" id="next">下一页</button> · <a id="pdf-original" target="_blank" rel="noopener">打开原 PDF</a></div>
 <div id="viewer"></div>
+<form id="custom-topic">
+  <h3>从当前位置创建诊断</h3>
+  <p class="hint">自定义知识点按档案保存。生成题目时会将知识点、当前页或视频帧、附近的文字和已用题干发送给所选模型。</p>
+  <label>知识点<select id="topic-existing"><option value="">新建知识点</option></select></label>
+  <label id="topic-name">名称<input id="topic-title" maxlength="80" placeholder="例如：如何判断根轨迹的起点" required></label>
+  <button id="create-topic" type="submit" class="primary" data-ai>生成诊断题</button>
+  <span class="hint" id="topic-provider-note">请先在模型设置中选择服务。</span>
+</form>
 <h3>问 AI / 检测题</h3>
 <p class="hint">以当前 PDF 页或视频播放位置为准，而不是固定在推荐起点。</p>
 <form id="ask-form"><label>问题 <input id="question" maxlength="1500" required placeholder="例如：这段里的例子为什么成立？"></label><button data-ai>提问</button></form>

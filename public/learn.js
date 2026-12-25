@@ -382,7 +382,8 @@ function tutor() {
   const panel = $('#content')
   const available = item(current.id)
   if (tab === 'quiz') {
-    panel.innerHTML = (available ? btn('quiz',ic('star',16) + '根据当前位置出题','primary') : '') +
+    panel.innerHTML = (available ? '<div class="flex wrap">' + btn('quiz',ic('star',16) + '根据当前位置出题','primary') +
+      btn('diagnose','从当前位置创建知识点','outline') + '</div>' : '') +
       (activeQuiz ? quizPanel() : '<p class="blank">随时从当前页或画面出题。交卷后可在测验记录里查看答题过程。</p>')
   } else if (tab === 'path') panel.innerHTML = pathPanel()
   else if (!available) panel.textContent = '原资料已删除。'
@@ -556,6 +557,16 @@ document.addEventListener('click', e => {
     }
     case 'tab': tab = id; tutor(); break
     case 'quiz': ask(true); break
+    case 'diagnose': {
+      const player = $('#media')
+      if (player && (player.readyState < 1 || player.seeking)) return status('视频定位中，请稍后重试。',true)
+      player?.pause()
+      const params = new URLSearchParams({source:current.id})
+      if (player) params.set('time',player.currentTime)
+      else params.set('page',current.page)
+      location.assign('/classic?' + params + '#custom-topic')
+      break
+    }
     case 'prev': flip(current.page - 1); break
     case 'next': flip(current.page + 1); break
     case 'zoom': button.textContent = $('#sheet').classList.toggle('zoom') ? '适宽' : '放大'; break

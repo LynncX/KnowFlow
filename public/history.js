@@ -16,10 +16,15 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
   let scope = '';
   const titles = new Map();
   function setTopics(skills) {
+    if (titles.size === skills.length && skills.every(s => titles.get(s.id) === s.title)) return;
     titles.clear();
     for (const skill of skills) titles.set(skill.id, skill.title);
     filter.replaceChildren(new Option('全部记录', ''), ...skills.map(s => new Option(s.title, s.id)));
     filter.value = scope;
+    for (const session of sessions) {
+      const row = rows.get(session.sessionId);
+      if (row) updateRow(row, session);
+    }
   }
   let learner, sessions = [], cursors = [null], nextCursor, active, stale = false, version = 0;
 
@@ -41,7 +46,7 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
       ? session.title + ' · ' + (session.score == null ? '待作答' : session.score + '/3')
       : session.recommendationTitle || labels[session.stage];
     const source = session.source.name +
-      ' · ' + (titles.get(session.skill) ?? 'AI 检测') + (session.available ? '' : ' · 出处失效');
+      ' · ' + (titles.get(session.skill) ?? (session.skill ? session.title : 'AI 检测')) + (session.available ? '' : ' · 出处失效');
     [label, source, time(session.updated)].forEach((text, i) => {
       if (row.children[i].textContent !== text) row.children[i].textContent = text;
     });
@@ -93,7 +98,7 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
   function reset(owner, data) {
     version++;
     learner = owner;
-    scope = '';
+    filter.value = scope = '';
     setTopics(data.review?.skills ?? []);
     details.clear();
     apply(data, [null]);

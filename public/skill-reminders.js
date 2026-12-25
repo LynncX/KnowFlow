@@ -35,7 +35,7 @@ function skillLink({ id, title, mastery, step }) {
   link.href = '/classic?skill=' + encodeURIComponent(id) + '#reviews'
   if (step.ready) link.className = 'ready'
   const details = [levels[mastery.level]]
-  if (Number.isInteger(mastery.score)) details.push('首次 ' + mastery.score + '/3')
+  if (Number.isInteger(mastery.score)) details.push('首次\u00a0' + mastery.score + '/3')
   if (step.note) details.push(step.note)
   const info = element('div')
   info.append(element('strong', title), element('span', details.join(' · ')))
@@ -86,7 +86,9 @@ export function watchReviews(panel, title) {
       fallback.append(element('strong', '暂时无法读取进度'), element('span', '进入练习'))
       list.append(fallback)
     }
-    panel.replaceChildren(header, list)
+    if (!header.isEqualNode(panel.firstElementChild) || !list.isEqualNode(panel.lastElementChild)) {
+      panel.replaceChildren(header, list)
+    }
   }
   document.addEventListener('visibilitychange', refresh)
   window.addEventListener('pageshow', event => { if (event.persisted) refresh() })

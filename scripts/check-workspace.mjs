@@ -33,8 +33,7 @@ await withReader(async ({ base, page }) => {
     if (pending) {
       const delay = pending;
       pending = null;
-      delay.started.resolve();
-      await delay.resume.promise;
+      await delay.promise;
     }
     await route.fulfill({ json });
   });
@@ -67,13 +66,16 @@ await withReader(async ({ base, page }) => {
     await row(stability).getByText(/开始复习/).waitFor();
 
     // Hold a response from A until the profile B request has finished.
-    const delay = pending = { started: Promise.withResolvers(), resume: Promise.withResolvers() };
+    const delay = pending = Promise.withResolvers();
+    const started = page.waitForRequest('**/api/reviews?learner=me');
     await visibleAgain();
-    await delay.started.promise;
+    const stale = await started;
     await selectProfile('peer');
     await row(exchange).getByText(/继续诊断/).waitFor();
-    delay.resume.resolve();
-    await page.waitForLoadState('networkidle');
+    const finished = page.waitForEvent('requestfinished', request => request === stale);
+    delay.resolve();
+    await finished;
+    await page.evaluate(() => new Promise(requestAnimationFrame));
     assert.match(await panel.innerText(), /档案 B/);
     assert.doesNotMatch(await panel.innerText(), /待巩固|初步通过/);
     if (path === '/') {
@@ -101,6 +103,8 @@ await withReader(async ({ base, page }) => {
     await row(exchange).getByText(/失效/).waitFor();
     assert.match(await row(exchange).innerText(), /待巩固.*1\/3/s);
     assert.doesNotMatch(await row(exchange).innerText(), /立即重练/);
+    await row(exchange).click();
+    await page.waitForFunction(id => document.activeElement.dataset.skill === id, exchange);
     console.log(path, '双知识点入口、跨日刷新、档案隔离、失效记录和移动端布局通过。');
   }
   assert.deepEqual(writes, []);

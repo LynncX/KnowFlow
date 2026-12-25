@@ -7,7 +7,8 @@ await withReader(async ({ base, page }) => {
   const viewer = page.locator('#viewer');
   const loaded = n => page.waitForFunction(n => {
     const image = document.querySelector('#viewer img');
-    return image?.naturalWidth > 0 && image.src.endsWith('?n=' + n);
+    return image?.complete && image.naturalWidth > 0 && image.src.endsWith('?n=' + n) &&
+      image.closest('#viewer').getAttribute('aria-busy') === 'false';
   }, n);
   const hold = Promise.withResolvers(), ready = Promise.withResolvers(), finished = Promise.withResolvers();
   await page.route('**/page?n=1', async route => {

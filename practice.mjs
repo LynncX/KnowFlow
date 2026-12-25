@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { defaultSkill, getSkill, skillOf, topics } from './skills.mjs';
+import { defaultSkill, getSkill, promptKey, skillOf, topics } from './skills.mjs';
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 
@@ -38,7 +38,9 @@ const modes = { retest: '换例复测', retry: '当轮重练', tomorrow: '次日
 function gradeVariant(correct, spec, submittedAt) {
   const score = correct.filter(Boolean).length;
   if (score < 3) {
-    const { reason, pages } = getSkill(skillOf(spec)).feedback(correct, spec.pages);
+    const { reason, pages } = spec.custom
+      ? { reason: '请对照原课和错题解析，再用新例题检验理解。', pages: spec.source.page ? [spec.source.page] : [] }
+      : getSkill(skillOf(spec)).feedback(correct, spec.pages);
     return {
       outcome: { score, level: 'needs_work', nextKind: 'retry', dueAt: submittedAt },
       recommendation: { title: '待巩固', reason, pages }
@@ -55,7 +57,9 @@ function gradeVariant(correct, spec, submittedAt) {
   midnight.setHours(24, 0, 0, 0);
   return {
     outcome: { score, level: 'passed', nextKind: 'tomorrow', dueAt: midnight.getTime() },
-    recommendation: { title: '初步通过', reason: '独立完成两组推演并选对了理由。下一次用新题检查隔日表现。', pages: [] }
+    recommendation: { title: '初步通过', reason: spec.custom
+      ? '三道新题首次作答全部正确。下一次用新题检查隔日表现。'
+      : '独立完成两组推演并选对了理由。下一次用新题检查隔日表现。', pages: [] }
   };
 }
 
@@ -69,11 +73,24 @@ export function openPractice(directory, available, now = Date.now) {
       id TEXT PRIMARY KEY, learner TEXT NOT NULL, snapshot TEXT NOT NULL,
       attempts TEXT NOT NULL DEFAULT '[]', updated INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS practice_topics (
+      id TEXT PRIMARY KEY, learner TEXT NOT NULL, title TEXT NOT NULL COLLATE NOCASE,
+      UNIQUE (learner, title)
+    );
+    CREATE TABLE IF NOT EXISTS practice_prompts (
+      learner TEXT NOT NULL, skill TEXT NOT NULL, prompt TEXT NOT NULL,
+      PRIMARY KEY (learner, skill, prompt)
+    ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS practice_recent ON practice_sessions(learner, updated DESC);
     CREATE INDEX IF NOT EXISTS practice_by_skill ON practice_sessions(learner, json_extract(snapshot, '$.skill'));
     CREATE INDEX IF NOT EXISTS practice_topic_history ON practice_sessions(learner, ${topic}, updated DESC);
     CREATE INDEX IF NOT EXISTS practice_topic_kind ON practice_sessions(learner, ${topic}, ${kind});
     CREATE INDEX IF NOT EXISTS practice_by_parent ON practice_sessions(learner, json_extract(snapshot, '$.parentId'));`);
+  const userTopics = db.prepare('SELECT id, title FROM practice_topics WHERE learner = ? ORDER BY rowid');
+  const userTopic = db.prepare('SELECT id, title FROM practice_topics WHERE learner = ? AND id = ?');
+  const named = db.prepare('SELECT id FROM practice_topics WHERE learner = ? AND title = ?');
+  const register = db.prepare('INSERT OR IGNORE INTO practice_topics(id, learner, title) VALUES (?, ?, ?)');
+  const remember = db.prepare('INSERT OR IGNORE INTO practice_prompts(learner, skill, prompt) VALUES (?, ?, ?)');
   const insert = db.prepare('INSERT INTO practice_sessions(id, learner, snapshot, updated) VALUES (?, ?, ?, ?)');
   const find = db.prepare('SELECT rowid AS position, * FROM practice_sessions WHERE id = ? AND learner = ?');
   const rows = 'SELECT rowid AS position, * FROM practice_sessions WHERE learner = ?';
@@ -84,7 +101,9 @@ export function openPractice(directory, available, now = Date.now) {
   const scoped = rows + ` AND ${topic} = ?`;
   const scopedFirst = db.prepare(scoped + order + ' LIMIT ?');
   const scopedAfter = db.prepare(scoped + ' AND (updated, rowid) < (?, ?)' + order + ' LIMIT ?');
-  const latestDiagnosis = db.prepare(scoped + ` AND ${kind} = 'sort' ORDER BY rowid DESC LIMIT 1`);
+  const diagnoses = db.prepare(`SELECT id, attempts, json_extract(snapshot, '$.source.id') AS source
+    FROM practice_sessions WHERE learner = ? AND ${topic} = ? AND ${kind} = ? ORDER BY rowid DESC`);
+  const recentRounds = db.prepare(scoped + order + ' LIMIT 3');
   const lastPages = db.prepare(`SELECT json_extract(snapshot, '$.pages') AS pages FROM practice_sessions
     WHERE learner = ? AND ${topic} = ? AND json_extract(snapshot, '$.source.id') = ? AND json_extract(snapshot, '$.pages') IS NOT NULL`
     + order + ' LIMIT 1');
@@ -94,6 +113,13 @@ export function openPractice(directory, available, now = Date.now) {
   const assessments = scoped + ` AND ${kind} = 'assessment'`;
   const latest = db.prepare(assessments + ' ORDER BY rowid DESC LIMIT 1');
   const latestGraded = db.prepare(assessments + " AND attempts != '[]' ORDER BY rowid DESC LIMIT 1");
+
+  function resolveTopic(owner, id) {
+    if (typeof id !== 'string' || !id.startsWith('custom-')) return getSkill(id);
+    const entry = userTopic.get(owner, id);
+    if (!entry) fail(400, '当前档案没有这个自定义知识点。');
+    return { ...entry, custom: true };
+  }
 
   function availabilityForRead() {
     const checked = new Map();
@@ -107,9 +133,9 @@ export function openPractice(directory, available, now = Date.now) {
     const stage = stageOf(attempts);
     return {
       sessionId: row.id, learner: row.learner, kind: spec.kind, title: spec.title, version: spec.version,
-      mode: spec.mode, parentId: spec.parentId, skill: skillOf(spec),
+      mode: spec.mode, parentId: spec.parentId, skill: skillOf(spec), custom: spec.custom,
       success: spec.kind === 'sort' && stage === 'done' && !attempts.at(-1).recommendation
-        ? getSkill(skillOf(spec)).success : undefined,
+        ? getSkill(skillOf(spec)).success : spec.custom && stage === 'done' ? '请结合解析核对原课，再用新题检验。' : undefined,
       source: spec.source, pages: spec.pages, available: check(spec.source.id), updated: row.updated,
       stage, questions: (spec[stage] ?? []).map(({ prompt, options }) => ({ prompt, options })),
       attempts: attempts.map(attempt => ({
@@ -140,7 +166,7 @@ export function openPractice(directory, available, now = Date.now) {
   function summary(learner, { limit = 30, cursor = null, includeDetail = true, skill } = {}) {
     const owner = learnerId(learner);
     if (!Number.isInteger(limit) || limit < 1 || limit > 50) fail(400, '每页记录数应为 1–50。');
-    const args = skill === undefined ? [owner] : [owner, getSkill(skill).id];
+    const args = skill === undefined ? [owner] : [owner, resolveTopic(owner, skill).id];
     const [initial, more] = skill === undefined ? [firstPage, after] : [scopedFirst, scopedAfter];
     const page = cursor === null ? initial.all(...args, limit + 1)
       : more.all(...args, ...readCursor(owner, cursor, skill), limit + 1);
@@ -157,14 +183,21 @@ export function openPractice(directory, available, now = Date.now) {
     });
     const result = { sessions, nextCursor: page.length > limit ? sessions.at(-1).cursor : null };
     if (cursor === null) {
-      result.review = reviews(owner, check);
+      result.review = reviews(owner, undefined, check);
       if (includeDetail) result.detail = page.length ? withChild(page[0], check) : null;
     }
     return result;
   }
   function create(learner, spec) {
     const id = randomUUID();
-    insert.run(id, learnerId(learner), JSON.stringify(spec), now());
+    const owner = learnerId(learner);
+    // Custom sessions and all their prompt keys are committed together, including concurrent retries.
+    if (spec.custom) {
+      for (const { prompt } of [...spec.first, ...(spec.followup ?? [])]) {
+        if (!remember.run(owner, spec.skill, promptKey(prompt)).changes) fail(422, '该知识点已用过这道题，请重新出题。');
+      }
+    }
+    insert.run(id, owner, JSON.stringify(spec), now());
     return detail(learner, id);
   }
   function startSort(item, { learner, definition, exchange, skill }) {
@@ -181,29 +214,73 @@ export function openPractice(directory, available, now = Date.now) {
       source: { id: item.id, name: item.name, kind: item.kind, ...position } });
   }
 
-  function reviews(learner, check = availabilityForRead(), selected) {
+  function prepareTopic(item, { learner, title, skill, page, time }) {
+    const owner = learnerId(learner);
+    const source = { id: item.id, name: item.name, kind: item.kind };
+    if (item.kind === 'pdf') {
+      if (!Number.isInteger(page) || page < 1 || page > item.pages.length) fail(400, '请指定有效页码。');
+      source.page = page;
+    } else {
+      if (!Number.isFinite(time) || time < 0 || time > item.duration) fail(400, '请指定有效的视频位置。');
+      source.time = time;
+    }
+    if (!available(item.id)) fail(410, '原件已失效，请重新导入。');
+    const draft = { owner, source, mode: 'diagnosis', previous: [] };
+    if (skill !== undefined) {
+      const entry = resolveTopic(owner, skill);
+      if (!entry.custom) fail(400, '请选择自定义知识点。');
+      return { ...draft, skill, title: entry.title, previous: recentPrompts(owner, skill) };
+    }
+    const name = typeof title === 'string' ? title.normalize('NFKC').trim().replace(/\s+/g, ' ') : '';
+    if (!name || name.length > 80) fail(400, '知识点名称应为 1–80 个字符。');
+    if (topics.some(t => t.title === name) || named.get(owner, name)) fail(409, '该知识点已存在，请选择已有知识点。');
+    return { ...draft, title: name };
+  }
+
+  // Bound model input to three rounds. The local unique index covers all earlier rounds.
+  function recentPrompts(owner, skill) {
+    return recentRounds.all(owner, skill).flatMap(row => {
+      const spec = JSON.parse(row.snapshot);
+      return [...spec.first, ...(spec.followup ?? [])].map(q => q.prompt);
+    });
+  }
+
+  function saveTopic({ owner, source, title, skill }, questions) {
+    return transaction(() => {
+      if (!available(source.id)) fail(410, '资料在出题期间失效，请重新选择。');
+      const id = skill ?? 'custom-' + randomUUID();
+      if (!skill && !register.run(id, owner, title).changes) fail(409, '知识点已创建，请从队列中继续。');
+      return create(owner, { kind: 'diagnosis', custom: true, skill: id, title, version: 'custom-v1',
+        source, first: questions.slice(0, 1), followup: questions.slice(1) });
+    });
+  }
+
+  function reviews(learner, selected, check = availabilityForRead()) {
     const owner = learnerId(learner), clock = now();
-    if (selected !== undefined) return progress(owner, getSkill(selected).id, clock, check);
-    const skills = topics.map(({ id }) => progress(owner, id, clock, check));
+    if (selected !== undefined) return progress(owner, resolveTopic(owner, selected), clock, check);
+    const entries = [...topics, ...userTopics.all(owner).map(t => ({ ...t, custom: true }))];
+    const skills = entries.map(entry => progress(owner, entry, clock, check));
     // Older clients read the original point at the top level.
     const { mastery, activeId, tasks } = skills.find(s => s.id === defaultSkill);
     return { now: clock, mastery, activeId, tasks, skills };
   }
 
-  function progress(owner, skill, clock, check) {
-    const { id, title, pageLabels } = getSkill(skill);
-    const last = latestDiagnosis.get(owner, skill);
+  function progress(owner, entry, clock, check) {
+    const { id: skill, title, pageLabels, custom } = entry;
     let diagnosis = null;
-    if (last) {
-      const { source } = JSON.parse(last.snapshot);
-      diagnosis = { sessionId: last.id, stage: stageOf(JSON.parse(last.attempts)), available: check(source.id),
-        childId: byParent.get(owner, last.id)?.id ?? null };
+    for (const row of diagnoses.iterate(owner, skill, custom ? 'diagnosis' : 'sort')) {
+      const valid = check(row.source);
+      if (diagnosis && !valid) continue;
+      const childId = byParent.get(owner, row.id)?.id ?? null;
+      if (diagnosis && childId) continue;
+      diagnosis = { sessionId: row.id, stage: stageOf(JSON.parse(row.attempts)), available: valid, childId };
+      if (valid) break;
     }
     const recent = latest.get(owner, skill);
     const graded = recent?.attempts === '[]' ? latestGraded.get(owner, skill) : recent;
     const open = recent?.attempts === '[]' && check(JSON.parse(recent.snapshot).source.id);
     const state = {
-      id, title, pageLabels, diagnosis, now: clock, activeId: open ? recent.id : null, tasks: [],
+      id: skill, title, pageLabels, custom, diagnosis, now: clock, activeId: open ? recent.id : null, tasks: [],
       mastery: { level: 'unassessed', evidenceId: null }
     };
     if (!graded) return state;
@@ -220,7 +297,7 @@ export function openPractice(directory, available, now = Date.now) {
     return state;
   }
 
-  function startRetest({ learner, sessionId, skill: requested }) {
+  function startRetest({ learner, sessionId, skill: requested }, generated) {
     const owner = learnerId(learner);
     if (typeof sessionId !== 'string') fail(400, '缺少来源练习编号。');
     const row = find.get(sessionId, owner);
@@ -229,10 +306,11 @@ export function openPractice(directory, available, now = Date.now) {
     verifySkill(parent, requested);
     const skill = parent.skill;
     if (!parent.available) fail(410, '原资料已失效，请重新选择课件。');
-    if (parent.kind === 'quiz' || parent.stage !== 'done') fail(409, '请先完成排序练习。');
+    if (parent.kind === 'quiz' || parent.stage !== 'done') fail(409, '请先完成诊断或当前练习。');
     const existing = byParent.get(owner, sessionId);
     if (existing) return withChild(existing);
-    const { tasks: [task], activeId } = progress(owner, skill, now(), availabilityForRead());
+    const entry = resolveTopic(owner, skill);
+    const { tasks: [task], activeId } = progress(owner, entry, now(), availabilityForRead());
     if (activeId) fail(409, '还有一套新题未提交，请从复习队列继续。');
     let mode = 'retest';
     if (parent.kind === 'assessment') {
@@ -243,19 +321,26 @@ export function openPractice(directory, available, now = Date.now) {
     }
     const previous = latest.get(owner, skill);
     const index = previous ? JSON.parse(previous.snapshot).index + 1 : 0;
-    const entry = getSkill(skill);
-    return create(owner, { kind: 'assessment', version: entry.variantVersion, skill, mode,
+    if (entry.custom && !generated) {
+      return { generate: { title: entry.title, source: parent.source, mode, previous: recentPrompts(owner, skill) } };
+    }
+    return create(owner, { kind: 'assessment', version: entry.custom ? 'custom-variant-v1' : entry.variantVersion,
+      custom: entry.custom, skill, mode,
       parentId: sessionId, title: modes[mode], source: parent.source, pages: parent.pages,
-      index, first: entry.variant(index) });
+      index, first: entry.custom ? generated : entry.variant(index) });
   }
 
   // 选取题组和占用当前任务一起完成，两个窗口同时打开也只生成一套。
-  function retest(data) {
-    db.exec('BEGIN IMMEDIATE');
+  function retest(data, generated) {
+    return transaction(() => startRetest(data, generated));
+  }
+
+  function transaction(work, begin = 'BEGIN IMMEDIATE') {
+    db.exec(begin);
     try {
-      const session = startRetest(data);
+      const result = work();
       db.exec('COMMIT');
-      return session;
+      return result;
     } catch (error) {
       db.exec('ROLLBACK');
       throw error;
@@ -283,11 +368,19 @@ export function openPractice(directory, available, now = Date.now) {
     if (correction && answers.every((answer, i) => answer === attempts[0].answers[i])) {
       fail(400, '请先改选至少一项，再提交订正。');
     }
-    const correct = answers.map((a, i) => stage === 'followup' && a === 2 ? null : a === questions[i].answer);
-    const next = spec.kind === 'sort' && stage === 'first' && !correct[0] ? 'followup' : 'done';
+    const correct = answers.map((a, i) => spec.kind === 'sort' && stage === 'followup' && a === 2 ? null : a === questions[i].answer);
+    const next = spec.followup && stage === 'first' && !correct[0] ? 'followup' : 'done';
     const submittedAt = now();
     const result = spec.kind === 'assessment' && !correction ? gradeVariant(correct, spec, submittedAt)
-      : { recommendation: stage === 'followup' ? getSkill(skillOf(spec)).advice(answers, spec.pages) : null };
+      : { recommendation: null };
+    if (stage === 'followup') {
+      const needsReview = !correct.length || !correct.every(Boolean);
+      result.recommendation = spec.custom ? {
+        title: needsReview ? '回看出题位置' : '两项追问均正确',
+        reason: needsReview ? '请对照原课和本轮解析，核对尚未确定的判断。' : '可以用新例题验证理解。',
+        pages: needsReview && spec.source.page ? [spec.source.page] : [], revisit: needsReview
+      } : getSkill(skillOf(spec)).advice(answers, spec.pages);
+    }
     attempts.push({ stage, answers, correct, submittedAt, next, ...result });
     const updated = JSON.stringify(attempts);
     if (!save.run(updated, submittedAt, sessionId, row.attempts).changes) fail(409, '记录已更新，请刷新后重试。');
@@ -305,8 +398,11 @@ export function openPractice(directory, available, now = Date.now) {
   }
   function overview(learner) {
     const check = availabilityForRead();
-    return { sessions: history(learner, check), review: reviews(learner, check) };
+    return { sessions: history(learner, check), review: reviews(learner, undefined, check) };
   }
-  return { startSort, startQuiz, submit, reviews, retest, history, overview, summary, detail, bindings,
+  // All statements for one response see a single snapshot without taking a write lock.
+  const read = fn => (...args) => transaction(() => fn(...args), 'BEGIN');
+  return { startSort, startQuiz, prepareTopic, saveTopic, submit, retest, history, bindings,
+    reviews: read(reviews), overview: read(overview), summary: read(summary), detail: read(detail),
     close: () => db.close() };
 }

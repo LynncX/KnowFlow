@@ -26,10 +26,10 @@ main>.real-review{margin-bottom:var(--gap)}
 .real-review>div:first-child{margin-bottom:10px;color:#555d74;flex-wrap:wrap}
 .real-review h3{color:var(--ink);font-size:16px}
 .real-review>div+div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:8px}
-.real-review a{padding:10px 14px;border:1px solid transparent;border-radius:12px;background:#f6f7fc;text-decoration:none;color:inherit}
+.real-review a{padding:10px 12px;border:1px solid transparent;border-radius:12px;background:#f6f7fc;text-decoration:none;color:inherit}
 .real-review a>div{overflow-wrap:anywhere;text-wrap:balance}
 .real-review strong{display:block;font-size:14px;color:var(--ink)}
-.real-review a>span{flex:none;color:#4540d0;font-weight:600;padding:6px 10px;border-radius:8px;background:#e9ebff}
+.real-review a>span{flex:none;color:#4540d0;font-weight:600;padding:6px 8px;border-radius:8px;background:#e9ebff}
 .real-review a>span:after{content:" →"}
 .real-review .ready{background:#eefaf7;color:#17655f}
 .real-review .ready>span{background:#11766f;color:white}
