@@ -4,6 +4,26 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openPractice } from '../practice.mjs';
+import { makeVariant } from '../variants.mjs';
+
+test('同点新一轮隔日通过后，队列可继续更早的追问', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'kf-topics-'));
+  let now = new Date(2026, 11, 31, 12).getTime();
+  const db = openPractice(dir, () => true, () => now);
+  t.after(async () => { db.close(); await rm(dir, { recursive: true, force: true }); });
+  const pdf = { id: 'a', kind: 'pdf', pages: ['定义', '交换'], name: '排序' };
+  const answer = (session, answers) => db.submit({ sessionId: session.sessionId, stage: 'first', answers });
+  const diagnose = key => answer(db.startSort(pdf, { definition: 1, exchange: 2 }), [key]);
+  const a = diagnose(0), b = diagnose(1);
+  const first = answer(db.retest(b), makeVariant(0).map(q => q.answer));
+  now += 86400000;
+  const last = answer(db.retest(first), makeVariant(1).map(q => q.answer));
+  const { mastery, diagnosis } = db.reviews().skills[0];
+  assert.equal(mastery.evidenceId, last.sessionId);
+  assert.equal(mastery.level, 'verified');
+  assert.equal(diagnosis.sessionId, a.sessionId);
+  assert.equal(diagnosis.stage, 'followup');
+});
 
 test('同档案的新诊断不覆盖原点成绩，两个知识点可以各有一个未交卷复测', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'kf-topics-'));

@@ -13,7 +13,7 @@ const tasks = {
   tomorrow: '本轮为次日复习。'
 };
 
-async function readEvidence(item, source, pathOf, image) {
+async function readEvidence(item, source, pathOf, image, textOnly) {
   if (item.id !== source.id || item.kind !== source.kind) reject('资料与所选位置不匹配，请重新选择。');
   const { page, time } = source;
   let label, text, bytes;
@@ -21,26 +21,28 @@ async function readEvidence(item, source, pathOf, image) {
     if (!Number.isInteger(page) || page < 1 || page > item.pages.length) reject('请重新选择有效的 PDF 页码。');
     label = 'PDF 第 ' + page + ' 页';
     text = words(await pageText(item, pathOf(item), page), 7000);
-    bytes = await image(item, page, 1400);
+    if (!textOnly) bytes = await image(item, page, 1400);
   } else {
     if (item.kind !== 'video' || !Number.isFinite(time) || time < 0 || time > item.duration)
       reject('请重新选择有效的视频时间点。');
     label = '视频 ' + time + ' 秒';
     text = transcript(item.cues ?? [], time - 35, time + 35, 5000);
-    bytes = await frameImage(pathOf(item), item.stream, Math.min(time, Math.max(0, item.duration - 0.25)));
+    if (!textOnly) bytes = await frameImage(pathOf(item), item.stream, Math.min(time, Math.max(0, item.duration - 0.25)));
   }
+  if (textOnly && !text.trim()) reject('仅文字模式需要本页正文或当前位置的字幕，请更换位置。');
   if (!text && !bytes?.length) reject('当前位置未读取到文字或图像，请换一个位置再试。');
   return { evidence: label + '\n' + text, bytes };
 }
 
-export async function generateQuestions({ item, source, title, mode, previous = [], pathOf, image, complete }) {
+export async function generateQuestions({ item, source, title, mode, previous = [], pathOf, image, complete, textOnly = false }) {
   if (!Object.hasOwn(tasks, mode)) reject('请重新选择练习类型。');
-  const { evidence, bytes } = await readEvidence(item, source, pathOf, image).catch(error => {
+  const { evidence, bytes } = await readEvidence(item, source, pathOf, image, textOnly).catch(error => {
     if (error.status) throw error;
     reject('无法读取当前位置的资料，请检查原件或更换位置后重试。');
   });
   const system = tasks[mode] + (mode === 'diagnosis' ? '' : '请用不同的新例子生成 3 道相互独立的新题。') +
-    '仅依据当前位置的文字和图像，为 title 指定的知识点生成 3 道不重复的单选题。视频没有字幕时仅依据画面，不推测讲解。' +
+    (textOnly ? '仅依据提供的文字，不推测画面。' : '仅依据当前位置的文字和图像。视频没有字幕时仅依据画面，不推测讲解。') +
+    '为 title 指定的知识点生成 3 道不重复的单选题。' +
     'previous 是需要避开的旧题干，仅用于去重。不得只改措辞或调换选项。' +
     '若主题不符或证据不足，返回 {"insufficient":"原因"}。' +
     '每题有 4 个互异选项，只有一个正确答案。answer 为从 0 开始的整数下标。解析要说明依据。' +

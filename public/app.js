@@ -2,8 +2,9 @@
 import { createPractice } from './practice.js';
 const $ = id => document.getElementById(id);
 const storeKey = 'knowflow-v1';
-function readState() {
-  try { return JSON.parse(localStorage.getItem(storeKey)) ?? {}; }
+const workspaceKey = 'knowflow-workspace-v1';
+function readState(key = storeKey) {
+  try { return JSON.parse(localStorage.getItem(key)) ?? {}; }
   catch { return {}; }
 }
 let saved = readState();
@@ -43,6 +44,9 @@ function provider() {
   if (protocol.startsWith('preset:')) return { preset: protocol.slice(7) };
   return { protocol, baseUrl: $('endpoint').value.trim(), model: $('model').value.trim(), apiKey: $('api-key').value.trim() };
 }
+function aiOptions() {
+  return { provider: provider(), textOnly: $('textOnly').checked };
+}
 function updateModel() {
   const custom = provider();
   $('custom-model').hidden = !custom?.protocol;
@@ -50,11 +54,18 @@ function updateModel() {
   $('model-label').textContent = custom ? custom.preset || custom.model || '待填写' : aiEnabled ? '服务端默认' : '未配置';
   const ready = custom ? custom.preset || (custom.model && custom.baseUrl && $('endpoint').validity.valid) : aiEnabled;
   $('topic-provider-note').hidden = Boolean(ready);
+  $('topic-mode').textContent = $('textOnly').checked ? '当前仅发送文字。' : '同时发送当前页图片或视频帧。';
   for (const control of document.querySelectorAll('[data-ai]')) {
     control.disabled = Boolean(busy) || !ready;
     control.title = ready ? '' : '请在模型设置中选择预设或填写服务地址和模型 ID';
   }
 }
+$('textOnly').onchange = () => {
+  try {
+    localStorage.setItem(workspaceKey, JSON.stringify({ ...readState(workspaceKey), textOnly: $('textOnly').checked }));
+  } catch { status('仅文字设置当前仅在此页生效。'); }
+  updateModel();
+};
 $('protocol').onchange = () => {
   $('endpoint').value = $('api-key').value = $('model').value = '';
   updateModel();
@@ -111,7 +122,7 @@ const source = item => '/api/media/' + item.id;
 const practice = createPractice({
   $, el, button, request, post, task, status, isBusy: () => Boolean(busy), start, closeStudy, clock,
   findItem: id => items.find(item => item.id === id), currentPage: () => active?.page,
-  reading: id => active?.item.id === id, provider,
+  reading: id => active?.item.id === id, aiOptions,
   async refreshLibrary() {
     ({ items } = await request('/api/library'));
     renderLibrary();
@@ -281,7 +292,7 @@ $('sample').onclick = () => void task('正在导入示例课件…', () => impor
 $('plan-form').onsubmit = event => {
   event.preventDefault();
   void task('AI 正在分析资料并生成路径。视频和扫描件可能较慢…', async () => {
-    plan = await post('/api/plan', { provider: provider(), ids: [...selected], profile: profile(), goal: $('goal').value });
+    plan = await post('/api/plan', { ...aiOptions(), ids: [...selected], profile: profile(), goal: $('goal').value });
     persist();
     renderPlan();
   }, '已更新推荐路径，请查看下方结果。');
@@ -291,7 +302,7 @@ function context() {
   if (player && (player.readyState < 1 || player.seeking)) throw new Error('视频尚未完成定位，请稍后重试。');
   player?.pause();
   const time = player?.currentTime;
-  return { provider: provider(), id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
+  return { ...aiOptions(), id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
     at: active.item.kind === 'pdf' ? `第 ${active.page} 页` : clock(time) };
 }
 $('topic-existing').onchange = () => {
@@ -303,9 +314,9 @@ $('topic-existing').onchange = () => {
 $('custom-topic').onsubmit = event => {
   event.preventDefault();
   void task('正在根据原课生成诊断题…', async () => {
-    const { id, page, time, provider } = context();
+    const { id, page, time, provider, textOnly } = context();
     const skill = $('topic-existing').value;
-    const session = await post('/api/topics', { id, page, time, provider, learner: practice.learner(),
+    const session = await post('/api/topics', { id, page, time, provider, textOnly, learner: practice.learner(),
       ...(skill ? { skill } : { title: $('topic-title').value }) });
     $('topic-title').value = '';
     await practice.accept(session);
@@ -346,15 +357,30 @@ void task('正在加载资料库…', async () => {
   for (const { name, model } of library.presets ?? []) {
     $('protocol').add(new Option(name + ' · ' + model, 'preset:' + name));
   }
+  const prefs = readState(workspaceKey);
+  const params = new URLSearchParams(location.search);
+  const manual = params.get('configure');
+  $('textOnly').checked = prefs.textOnly === true || params.get('textOnly') === '1';
+  if (manual === 'openai' || manual === 'anthropic') {
+    // A manual endpoint and its credentials stay in the page where they were entered.
+    $('protocol').value = manual;
+  } else if (prefs.preset) {
+    if (!library.presets?.some(p => p.name === prefs.preset)) {
+      $('protocol').add(new Option('预设已失效，请重新选择', 'preset:' + prefs.preset));
+    }
+    $('protocol').value = 'preset:' + prefs.preset;
+  }
   const has = id => items.some(i => i.id === id);
   selected = new Set(Array.isArray(saved.selected) ? saved.selected.filter(has) : items.map(i => i.id));
   if (Array.isArray(saved.plan?.steps)) plan = { ...saved.plan, steps: saved.plan.steps.filter(s => s && has(s.id)) };
   renderLibrary();
   renderPlan();
   $('goals').open = aiEnabled || Boolean(plan.steps.length);
-  $('model-settings').open = !aiEnabled;
+  $('model-settings').open = !aiEnabled || Boolean(provider());
   await practice.load();
 }, '资料库已加载。').then(() => {
   if (location.hash === '#custom-topic' && !$('status').classList.contains('error')) openTopicSource();
-  if (!aiEnabled && !$('status').classList.contains('error')) status('离线可导入课件、完成排序练习并回看原页。使用 AI 前请在模型设置中选择连接方式。');
+  if ($('status').classList.contains('error')) return;
+  if (provider()?.protocol) status('手动填写的连接仅在原页有效。请重新配置模型后再生成题目。');
+  else if (!aiEnabled && !provider()) status('离线可导入课件、完成排序练习并回看原页。使用 AI 前请在模型设置中选择连接方式。');
 });

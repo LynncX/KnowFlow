@@ -117,12 +117,12 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
     fail(503, '请展开模型设置，配置服务地址和模型。');
   }
 
-  async function generate(draft, provider) {
+  async function generate(draft, { provider, textOnly }) {
     if (generating || writing) fail(409, '另一个任务正在运行，请稍后重试。');
     generating = true;
     try {
       return await generateQuestions({ ...draft, item: get(draft.source.id), image: pages.get,
-        pathOf, complete: model(provider) });
+        pathOf, complete: model(provider), textOnly: textOnly === true });
     } finally { generating = false; }
   }
 
@@ -178,14 +178,14 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         if (p === '/api/attempts') return json(res, 200, practice.submit(data));
         if (p === '/api/topics') {
           const draft = practice.prepareTopic(get(data.id), data);
-          const questions = await generate(draft, data.provider);
+          const questions = await generate(draft, data);
           return json(res, 201, practice.saveTopic(draft, questions));
         }
         if (p === '/api/retests') {
           // Existing sessions and built-in variants require no model call.
           const result = practice.retest(data);
           if (!result.generate) return json(res, 200, result);
-          const questions = await generate(result.generate, data.provider);
+          const questions = await generate(result.generate, data);
           return json(res, 200, practice.retest(data, questions));
         }
         return json(res, 201, practice.startSort(get(data.id), data));

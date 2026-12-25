@@ -2,7 +2,7 @@ import { createHistory } from './history.js';
 
 // The server owns the question version, grading, and the link to the imported file.
 export function createPractice({ $, el, button, request, post, task, status, isBusy,
-    start, closeStudy, clock, currentPage, reading, provider, findItem, refreshLibrary }) {
+    start, closeStudy, clock, currentPage, reading, aiOptions, findItem, refreshLibrary }) {
   const panel = $('exercise'), picker = $('learner');
   const stages = { first: '待作答', followup: '待追问', done: '已完成' };
   const time = ms => new Date(ms).toLocaleString('zh-CN', { hour12: false });
@@ -87,7 +87,7 @@ export function createPractice({ $, el, button, request, post, task, status, isB
   }
   function startAssessment(sessionId, point) {
     const data = { learner: owner, sessionId, skill: point.id };
-    if (point.custom) data.provider = provider();
+    if (point.custom) Object.assign(data, aiOptions());
     write('正在准备新题…', '/api/retests', data, '新题已保存，答完三项后一起提交。');
   }
 
@@ -122,8 +122,8 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     else if (pending && !pending.available) message = '原课件已失效。请从另一份课件开始新练习。';
     else if (pending?.kind === 'retry') message = '当轮重练 · 请独立尝试一组新输入。';
     else if (pending) message = pending.ready ? '次日复习已到期，试试新的例子。' : dateLabel(pending.dueAt) + ' 开放次日复习';
+    else if (diagnosis?.available && !diagnosis.childId) message = diagnosis.stage === 'done' ? '诊断已完成，可换例复测。' : '诊断尚未完成。';
     else if (mastery.level === 'verified') message = '隔日新题已通过，当前没有待办。';
-    else if (diagnosis?.available) message = diagnosis.stage === 'done' ? '诊断已完成，可换例复测。' : '诊断尚未完成。';
     else message = diagnosis ? '原资料已失效，历史作答已保留。' : '从课件开始诊断，再用新题检查掌握程度。';
     area.append(hint(message));
     const action = queueAction(point);

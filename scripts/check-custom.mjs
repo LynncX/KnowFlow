@@ -6,7 +6,9 @@ import { withReader } from './browser-fixture.mjs';
 
 let calls = 0, now = new Date(2027, 0, 1, 17).getTime();
 const title = '从原页提取证据';
-const complete = async (_, __, validate) => {
+const inputs = [];
+const complete = async (_, content, validate) => {
+  inputs.push(content);
   const version = ++calls;
   return validate({ questions: [1, 2, 3].map(i => ({
     prompt: '模拟证据题 ' + version + ' 第 ' + i + ' 题', options: ['甲', '乙', '丙', '丁'],
@@ -35,12 +37,28 @@ await withReader(async ({ base, page, pdf, directory }) => {
   await page.goto(base + '/classic?source=' + video.id + '&time=#custom-topic');
   await page.locator('#status.error').waitFor();
   assert.equal(await page.locator('#study').isVisible(), false);
+  await page.route('**/api/library', async route => {
+    const response = await route.fetch(), json = await response.json();
+    json.presets = [{ name: '本机测试', model: 'stub' }];
+    await route.fulfill({ response, json });
+  });
   await open(video.id);
+  await page.click('#viewer [data-a=settings]');
+  await page.selectOption('#connection', 'preset:本机测试');
+  await page.check('#textOnly');
+  await page.click('#settings .primary');
   await page.waitForFunction(() => document.querySelector('#media')?.readyState >= 1);
   await page.locator('#media').evaluate(player => { player.currentTime = 3.5; });
   await page.waitForFunction(() => !document.querySelector('#media').seeking);
   await diagnose();
   await page.waitForFunction(() => document.querySelector('#viewer video')?.currentTime === 3.5);
+  assert.equal(await page.locator('#protocol').inputValue(), 'preset:本机测试');
+  assert.ok(await page.locator('#textOnly').isChecked());
+  await page.unroute('**/api/library');
+  await page.goto(base + '/');
+  await page.locator('[data-a=settings]').first().click();
+  await page.selectOption('#connection', '');
+  await page.click('#settings .primary');
   await open(pdf.id);
   await page.click('[data-a=next]');
   await diagnose();
@@ -76,6 +94,7 @@ await withReader(async ({ base, page, pdf, directory }) => {
   await answer([2, 2, 2]);
   await card.locator('.verified').waitFor();
   assert.equal(calls, 4);
+  assert.ok(inputs.every(content => typeof content === 'string' && content.includes('PDF 第 2 页')));
   const skill = await card.getAttribute('data-skill');
   await page.goto(base + '/');
   await page.locator('a[href*="' + skill + '"]').filter({ hasText: title }).click();

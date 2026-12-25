@@ -274,7 +274,7 @@ export function openPractice(directory, available, now = Date.now) {
       const childId = byParent.get(owner, row.id)?.id ?? null;
       if (diagnosis && childId) continue;
       diagnosis = { sessionId: row.id, stage: stageOf(JSON.parse(row.attempts)), available: valid, childId };
-      if (valid) break;
+      if (valid && !childId) break;
     }
     const recent = latest.get(owner, skill);
     const graded = recent?.attempts === '[]' ? latestGraded.get(owner, skill) : recent;

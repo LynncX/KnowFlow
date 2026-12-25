@@ -562,6 +562,8 @@ document.addEventListener('click', e => {
       if (player && (player.readyState < 1 || player.seeking)) return status('视频定位中，请稍后重试。',true)
       player?.pause()
       const params = new URLSearchParams({source:current.id})
+      if ($('#textOnly').checked) params.set('textOnly','1')
+      if (provider()?.protocol) params.set('configure',protocol.value)
       if (player) params.set('time',player.currentTime)
       else params.set('page',current.page)
       location.assign('/classic?' + params + '#custom-topic')

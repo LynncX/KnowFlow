@@ -37,6 +37,7 @@
 <label>API Key <input id="api-key" type="password" autocomplete="off" placeholder="无需认证的本地服务可留空"></label>
 <p class="hint">请填写含版本的地址前缀，系统自动补全接口路径。仅本页有效，刷新即清除。密钥和资料由本地服务转发，请核对地址。</p>
 </div>
+<label><input type="checkbox" id="textOnly">仅使用文字（不发送页面和视频帧）</label>
 </details>
 <ul id="library"></ul>
 </section>
@@ -51,7 +52,7 @@
 <div id="viewer"></div>
 <form id="custom-topic">
   <h3>从当前位置创建诊断</h3>
-  <p class="hint">自定义知识点按档案保存。生成题目时会将知识点、当前页或视频帧、附近的文字和已用题干发送给所选模型。</p>
+  <p class="hint">自定义知识点按档案保存。生成题目时会将知识点、当前位置的文字和近期题干发送给所选模型。<span id="topic-mode"></span></p>
   <label>知识点<select id="topic-existing"><option value="">新建知识点</option></select></label>
   <label id="topic-name">名称<input id="topic-title" maxlength="80" placeholder="例如：如何判断根轨迹的起点" required></label>
   <button id="create-topic" type="submit" class="primary" data-ai>生成诊断题</button>

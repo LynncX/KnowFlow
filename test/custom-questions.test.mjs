@@ -43,6 +43,22 @@ test('diagnosis uses only the selected PDF page and topic and returns sanitized 
   assert.deepEqual(result, questions);
 });
 
+test('仅文字出题不读取页图或发送视频帧，附近没有字幕时拒绝调用模型', async () => {
+  const complete = async (_, content, validate) => {
+    assert.equal(typeof content, 'string');
+    assert.match(content, /队列/);
+    assert.doesNotMatch(content, /image_url/);
+    return validate({ questions });
+  };
+  const text = { ...input, textOnly: true, image: assert.fail, complete };
+  await generateQuestions(text);
+  const video = { ...text, item: { kind: 'video', id: 'film', duration: 60 },
+    source: { kind: 'video', id: 'film', time: 30 }, pathOf: assert.fail };
+  await assert.rejects(generateQuestions({ ...video, complete: assert.fail }), { status: 422 });
+  video.item.cues = [{ start: 25, end: 31, text: '队列示例' }];
+  await generateQuestions(video);
+});
+
 test('video uses the selected frame and nearby subtitles only', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'knowflow-questions-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
