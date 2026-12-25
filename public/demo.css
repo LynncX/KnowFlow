@@ -19,15 +19,22 @@ aside small{margin:36px 15px 11px;color:#979daf;letter-spacing:1px}
 .classic-link{display:flex;align-items:center;justify-content:space-between;margin:16px 0 0;padding:10px 15px;border-radius:10px;color:#4540d0;background:#f1f1ff;text-decoration:none;font-weight:600}
 .classic-link:hover{background:#e7e7ff}
 .classic-link+small{margin-top:18px}
-.real-review{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 var(--gap);padding:10px 16px;background:white;border:1px solid var(--border);border-radius:13px;color:#4c5571;text-decoration:none;font-size:13px}
-.real-review>div,.real-review>span{display:flex;align-items:center;gap:6px}
-.real-review>div{flex-wrap:wrap;gap:3px 16px}
-.real-review strong{font-size:14px;color:var(--ink)}
-.real-review>span{flex:none;color:#4540d0;font-weight:600;padding:5px 9px;border-radius:8px}
-.real-review.ready{background:#eefaf7;color:#17655f;border-color:#c2e8df}
-.real-review.ready>span{background:#11766f;color:white}
-.real-review:hover{border-color:#918eff}
-.real-review:focus-visible{outline:3px solid #969af9;outline-offset:2px}
+.real-review:empty{display:none}
+.real-review{padding:16px 20px;background:white;border:1px solid var(--border);border-radius:18px;font-size:13px;color:#555d74}
+main>.real-review{margin-bottom:var(--gap)}
+.real-review>div:first-child,.real-review a{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.real-review>div:first-child{margin-bottom:10px;color:#555d74;flex-wrap:wrap}
+.real-review h3{color:var(--ink);font-size:16px}
+.real-review>div+div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:8px}
+.real-review a{padding:10px 14px;border:1px solid transparent;border-radius:12px;background:#f6f7fc;text-decoration:none;color:inherit}
+.real-review a>div{overflow-wrap:anywhere;text-wrap:balance}
+.real-review strong{display:block;font-size:14px;color:var(--ink)}
+.real-review a>span{flex:none;color:#4540d0;font-weight:600;padding:6px 10px;border-radius:8px;background:#e9ebff}
+.real-review a>span:after{content:" →"}
+.real-review .ready{background:#eefaf7;color:#17655f}
+.real-review .ready>span{background:#11766f;color:white}
+.real-review a:hover{border-color:#918eff}
+.real-review a:focus-visible{outline:3px solid #969af9;outline-offset:2px}
 aside button{flex:none;height:46px;justify-content:start;text-align:left;padding:0 16px;gap:14px;color:#555d74;font-size:15px;margin:2px 0;font-weight:500}
 .on{color:var(--blue);background:#eeefff;font-weight:bold}
 em{margin-left:auto;font:600 12px Arial;background:#eeefff;color:var(--blue);padding:4px 8px;border-radius:7px}
@@ -210,9 +217,9 @@ output{position:fixed;bottom:25px;left:50%;transform:translate(-50%,20px);backgr
  .slide{min-height:205px}
 }
 @media(max-width:680px){
- .real-review{font-size:12px;padding:10px 11px;gap:6px}
- .real-review>div{display:grid;text-wrap:balance;word-break:keep-all}
- .real-review>span{gap:3px;padding:6px}
+ .real-review{font-size:12px;padding:14px}
+ .real-review a{padding:9px 10px}
+ .real-review a>span{padding:7px}
  .rail{grid-template-columns:minmax(0,1fr)}
  .tools span,.bell{display:none}
  .tools .primary{width:40px;padding:0}

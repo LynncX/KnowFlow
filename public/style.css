@@ -71,6 +71,14 @@ summary { font-weight: 600; cursor: pointer; }
 aside { min-width: 0; }
 #history, #reviews { padding: 19px; }
 #history { margin-top: 16px; }
+.history-filter, .topic-picker { display: flex; align-items: center; gap: 6px; font-size: 14px; margin: 12px 0; }
+.history-filter select, .topic-picker select { min-width: 0; flex: 1; }
+#review-state article { padding: 12px 0; }
+#review-state article + article { border-top: 1px solid var(--line); }
+#review-state article:focus { outline: 2px solid var(--blue); outline-offset: 4px; border-radius: 5px; }
+#review-state article p { margin: 6px 0; }
+#review-state article .link { padding-left: 0; }
+#review-state article strong { max-width: 100%; }
 #reviews { background: linear-gradient(140deg,#f9faff,white 58%); }
 #reviews .bar { gap: 5px; }
 #review-state { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 14px; }

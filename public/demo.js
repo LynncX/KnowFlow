@@ -57,45 +57,7 @@ const loc=(i,n=pos(i))=>pdf(i)?'第 '+(n+1)+' 页':stamp(n)
 const limit=i=>pdf(i)?12:1200
 const progress=i=>s.done.includes(i)?100:Math.round(pos(i)/limit(i)*100)
 // Keep real practice separate from the simulated tasks and scores in s.
-const realReview=location.protocol==='file:'?null:document.createElement('a')
-let reviewRequest=0,reviewTimer
-async function refreshRealReview(){
- if(!realReview||document.hidden)return
- clearTimeout(reviewTimer)
- const version=++reviewRequest
- const learner=localStorage.getItem('knowflow-learner')==='peer'?'peer':'me'
- const profile=learner==='peer'?'B':'A'
- let label='查看进度',info='简单选择排序',ready=false
- try{
-  const response=await fetch('/api/reviews?learner='+learner,{cache:'no-store'})
-  if(!response.ok)throw new Error()
-  const {mastery,tasks,activeId,now}=await response.json()
-  if(version!==reviewRequest)return
-  const task=tasks[0]
-  const level={unassessed:'未测',needs_work:'待巩固',passed:'初步通过',verified:'隔日通过'}[mastery.level]
-  info+=' · '+level
-  if(!activeId&&task?.available===false){
-   info+=' · 原资料已失效'
-   label='查看记录'
-  }else if(activeId||task?.ready){
-   ready=true
-   label=activeId?'继续练习':task.kind==='retry'?'立即重练':'开始复习'
-   info+=activeId?' · 练习进行中':task.kind==='retry'?' · 本轮待重练':' · 次日复习已到期'
-  }else if(task){
-   const date=new Date(task.dueAt)
-   info+=' · '+(date.getMonth()+1)+' 月 '+date.getDate()+' 日复习'
-   label='查看安排'
-   if(task.dueAt>now)reviewTimer=setTimeout(refreshRealReview,Math.max(1000,task.dueAt-now+100))
-  }else if(mastery.level==='unassessed')label='去练习'
- }catch{
-  if(version!==reviewRequest)return
-  info='暂时无法读取复习安排'
-  label='进入练习'
- }
- realReview.className='real-review'+(ready?' ready':'')
- realReview.href='/classic#reviews'
- realReview.innerHTML=`<div><strong>真实课件 · 档案 ${profile}</strong><span>${esc(info)}</span></div><span>${label}${ic('arrow',16)}</span>`
-}
+const realReview=location.protocol==='file:'?null:document.createElement('section')
 function toast(t){
  $('output').textContent=t
  $('output').classList.add('show')
@@ -473,12 +435,7 @@ function companion(){
 }
 s.notes??=[]
 refreshQueue()
-if(realReview){
- refreshRealReview()
- document.addEventListener('visibilitychange',refreshRealReview)
- window.addEventListener('pageshow',event=>{if(event.persisted)refreshRealReview()})
- window.addEventListener('storage',event=>{if(event.key==='knowflow-learner')refreshRealReview()})
-}
+if(realReview)import('./skill-reminders.js').then(({watchReviews})=>watchReviews(realReview,'真实课件练习'))
 render()
 
 function diagram(i){

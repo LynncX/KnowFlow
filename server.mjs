@@ -12,7 +12,7 @@ import { inspect, parseCaptions, pageImage, startIndex, stopIndex, indexStatus, 
 import { configuredAI, createAI, words } from './ai.mjs';
 import { openHistory } from './history.mjs';
 import { learn } from './learning.mjs';
-import { findSortPages } from './anchors.mjs';
+import { defaultSkill, suggestions } from './skills.mjs';
 import { learnerId, openPractice } from './practice.mjs';
 import { createPageCache } from './page-cache.mjs';
 
@@ -90,11 +90,15 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   const practice = openPractice(directory, id => library.has(id) && existsSync(pathOf(library.get(id))), now);
   const history = await openHistory(directory);
   for (const item of library.values()) startIndex(item, pathOf(item));
+  const suggested = new WeakMap();
   function summary(item) {
     const { id, name, kind, pages, duration, cues, outline, series } = item;
     const status = indexStatus(item);
+    if (pages && !suggested.has(item)) suggested.set(item, suggestions(pages));
+    const skillPages = suggested.get(item);
     return { id, name, kind, pages: pages?.length, duration, captions: cues?.length ?? 0, series, outline,
-      suggestedPages: pages ? findSortPages(pages) : undefined, indexStatus: status, hasText: Boolean(pages?.some(Boolean) || cues?.length || status.done) };
+      suggestedPages: skillPages?.[defaultSkill], skillPages, indexStatus: status,
+      hasText: Boolean(pages?.some(Boolean) || cues?.length || status.done) };
   }
   const get = id => library.get(id) ?? fail(404, '资料不存在或已删除。');
   async function save(item) {
@@ -116,6 +120,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       const assets = {
         '/': ['learn.html', 'text/html'],
         '/learn.js': ['learn.js', 'text/javascript'],
+        '/skill-reminders.js': ['skill-reminders.js', 'text/javascript'],
         '/learn.css': ['learn.css', 'text/css'],
         '/demo': ['demo.html', 'text/html'],
         '/demo.css': ['demo.css', 'text/css'],
@@ -135,16 +140,17 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       const session = /^\/api\/practice\/([^/]+)$/.exec(p);
       if (method === 'GET' && (p === '/api/practice' || p === '/api/reviews' || session)) {
         const query = url.searchParams, learner = query.get('learner') ?? 'me';
-        if (p === '/api/reviews') return json(res, 200, practice.reviews(learner));
+        const skill = query.get('skill') ?? undefined;
+        if (p === '/api/reviews') return json(res, 200, practice.reviews(learner, undefined, skill));
         if (session) return json(res, 200, practice.detail(learner, session[1]));
         const view = query.get('view');
         if (view === 'summary') {
           return json(res, 200, practice.summary(learner, {
             limit: Number(query.get('limit') ?? 30), cursor: query.get('cursor'),
-            includeDetail: query.get('includeDetail') !== '0'
+            includeDetail: query.get('includeDetail') !== '0', skill
           }));
         }
-        if (view === 'bindings') return json(res, 200, practice.bindings(learner, query.get('source')));
+        if (view === 'bindings') return json(res, 200, practice.bindings(learner, query.get('source'), skill));
         return json(res, 200, practice.overview(learner));
       }
       if (method === 'POST' && ['/api/practice', '/api/attempts', '/api/retests'].includes(p)) {

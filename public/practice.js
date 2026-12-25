@@ -9,6 +9,8 @@ export function createPractice({ $, el, button, request, post, task, status, isB
   const levels = { unassessed: '未测', needs_work: '待巩固', passed: '初步通过', verified: '隔日通过' };
   const grades = { first: '首答', followup: '追问', correction: '订正' };
   let owner = 'me', review, refreshTimer, revision = 0, queueAvailable = true;
+  let preferred = new URLSearchParams(location.search).get('skill');
+  const topic = id => review?.skills.find(entry => entry.id === id);
   let current, selection = 0, verification = 0;
   try { if (localStorage.getItem('knowflow-learner') === 'peer') owner = 'peer'; } catch {}
   picker.value = owner;
@@ -87,23 +89,26 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     write('正在准备新题…', '/api/retests', { learner: owner, sessionId }, '新题已保存，答完三项后一起提交。');
   }
 
-  function queueAction() {
-    const pending = review.tasks[0];
-    if (review.activeId) return primary('继续未完成的题组', () => navigate(review.activeId));
+  function queueAction(point) {
+    const pending = point.tasks[0];
+    if (point.activeId) return primary('继续未完成的题组', () => navigate(point.activeId));
     if (!pending?.ready) return null;
     return primary(pending.kind === 'retry' ? '换一组重练' : '开始次日复习', () => startAssessment(pending.sessionId));
   }
 
-  function renderQueue() {
-    queueAvailable = true;
-    const area = $('review-state'), { mastery, tasks: [pending], activeId } = review;
+  function renderPoint(point) {
+    const { mastery, tasks: [pending], activeId, diagnosis } = point;
+    const area = el('article');
+    area.dataset.skill = point.id;
+    area.tabIndex = -1;
+    area.setAttribute('aria-label', point.title);
     const level = el('span', levels[mastery.level]);
     level.className = 'tag ' + mastery.level;
-    level.id = 'mastery';
+    if (point.id === review.skills[0].id) level.id = 'mastery';
     const row = el('div');
     row.className = 'bar';
-    row.append(el('strong', '简单选择排序 · 稳定性'), level);
-    area.replaceChildren(row);
+    row.append(el('strong', point.title), level);
+    area.append(row);
     if (mastery.evidenceId) {
       const evidence = button(dateLabel(mastery.submittedAt) + ' · 首次 ' + mastery.score + '/3　查看依据',
         () => navigate(mastery.evidenceId));
@@ -116,15 +121,42 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     else if (pending?.kind === 'retry') message = '当轮重练 · 请独立尝试一组新输入。';
     else if (pending) message = pending.ready ? '次日复习已到期，试试新的例子。' : dateLabel(pending.dueAt) + ' 开放次日复习';
     else if (mastery.level === 'verified') message = '隔日新题已通过，当前没有待办。';
-    else message = '完成换例复测后，这里会显示掌握状态和复习安排。';
+    else if (diagnosis?.available) message = diagnosis.stage === 'done' ? '诊断已完成，可换例复测。' : '诊断尚未完成。';
+    else message = diagnosis ? '原资料已失效，历史作答已保留。' : '从课件开始诊断，再用新题检查掌握程度。';
     area.append(hint(message));
-    const action = queueAction();
+    const action = queueAction(point);
     if (action) area.append(action);
+    if (diagnosis) {
+      const label = !diagnosis.available || diagnosis.stage === 'done' ? '查看诊断' : '继续诊断';
+      const link = button(label, () => navigate(diagnosis.sessionId));
+      link.className = 'link';
+      area.append(link);
+      if (!action && !pending?.available && diagnosis.available && !diagnosis.childId && diagnosis.stage === 'done') {
+        area.append(primary('开始换例复测', () => startAssessment(diagnosis.sessionId)));
+      }
+    }
+    if (!diagnosis?.available) {
+      const choose = button('选择课件开始', () => {
+        preferred = point.id;
+        $('materials').scrollIntoView({ block: 'start' });
+        $('sample').focus({ preventScroll: true });
+        status('已选「' + point.title + '」，请点击课件的排序练习或试用示例。');
+      });
+      choose.className = 'link';
+      area.append(choose);
+    }
+    return area;
+  }
+
+  function renderQueue() {
+    queueAvailable = true;
+    $('review-state').replaceChildren(...review.skills.map(renderPoint));
     const next = $('next-step');
     if (next) renderNext(next, current);
     clearTimeout(refreshTimer);
-    if (pending?.available && !pending.ready) {
-      refreshTimer = setTimeout(refreshQueue, Math.min(2147483647, pending.dueAt - review.now + 100));
+    const times = review.skills.flatMap(s => s.tasks).filter(t => t.available && !t.ready).map(t => t.dueAt);
+    if (times.length) {
+      refreshTimer = setTimeout(refreshQueue, Math.min(2147483647, Math.min(...times) - review.now + 100));
     }
   }
 
@@ -184,11 +216,13 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     target.replaceChildren();
     if (!session?.available || !review || !queueAvailable) return;
     const child = session.child;
-    const pending = review.tasks[0];
+    const point = topic(session.skill);
+    if (!point) return;
+    const pending = point.tasks[0];
     if (child) {
       target.append(button(child.stage === 'done' ? '查看后续成绩' : '继续这组新题', () => navigate(child.sessionId)));
-    } else if (review.activeId || pending?.available) {
-      const action = queueAction();
+    } else if (point.activeId || pending?.available) {
+      const action = queueAction(point);
       if (action) target.append(action);
       else target.append(hint('下一次复习将于 ' + dateLabel(pending.dueAt) + ' 开放。'));
     } else if (session.kind === 'sort') {
@@ -197,11 +231,14 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     }
   }
 
-  async function configure(item, confirmed) {
+  async function configure(item, confirmed, skill = preferred) {
+    const point = topic(skill) ?? review?.skills[0];
+    if (!point) return status('请先重新读取作答记录。', true);
+    preferred = point.id;
     const token = ++selection;
     if (!confirmed) {
       try {
-        const result = await request('/api/practice?learner=' + owner + '&view=bindings&source=' + encodeURIComponent(item.id));
+        const result = await request('/api/practice?learner=' + owner + '&view=bindings&source=' + encodeURIComponent(item.id) + '&skill=' + encodeURIComponent(point.id));
         confirmed = result.pages;
       } catch {
         if (token === selection) status('暂时无法读取历史页码，请手动核对。', true);
@@ -212,15 +249,27 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     selection++;
     closeStudy();
     history.select(null);
-    showPanel('简单选择排序的稳定性', '核对出处');
+    showPanel('选择知识点', '核对出处');
+    const choose = el('select'), label = el('label', '诊断内容');
+    label.className = 'topic-picker';
+    choose.id = 'practice-skill';
+    choose.append(...review.skills.map(s => new Option(s.title, s.id)));
+    choose.value = point.id;
+    choose.onchange = () => {
+      choose.disabled = true;
+      panel.querySelector('form').inert = true;
+      void configure(item, null, choose.value);
+    };
+    label.append(choose);
+    panel.append(label);
     const form = el('form'), fields = el('div');
     fields.className = 'bindings';
-    const bindings = confirmed ?? item.suggestedPages;
+    const bindings = confirmed ?? item.skillPages?.[point.id] ?? item.suggestedPages ?? {};
     const note = confirmed ? '已沿用本档案在这份资料中核对的页码。可预览或重新调整。'
       : bindings.definition && bindings.exchange ? '已从页面文字找到候选页。请预览核对，必要时调整页码。'
       : '未找到完整的讲解。请对照原件手动填写页码。如果资料没有这些内容，请换一份课件。';
     panel.append(el('p', item.name + ' · 共 ' + item.pages + ' 页'), hint(note));
-    for (const [key, title] of [['definition', '稳定性定义'], ['exchange', '首轮交换']]) {
+    for (const [key, title] of [['definition', point.pageLabels[0]], ['exchange', point.pageLabels[1]]]) {
       const box = el('div'), label = el('label', title), input = el('input');
       Object.assign(input, { type: 'number', name: key, required: true, min: 1, max: item.pages,
         value: bindings[key] ?? '', placeholder: '页码' });
@@ -244,7 +293,7 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     form.append(fields, primary('确认页码，开始练习'));
     form.onsubmit = event => {
       event.preventDefault();
-      const data = { id: item.id, learner: owner, definition: form.elements.definition.valueAsNumber,
+      const data = { id: item.id, learner: owner, skill: point.id, definition: form.elements.definition.valueAsNumber,
         exchange: form.elements.exchange.valueAsNumber };
       write('正在建立练习…', '/api/practice', data, '已保存题目和回看出处。');
     };
@@ -333,13 +382,14 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       if (correction) panel.append(hint('订正已保存。掌握状态按首次独立作答更新。'));
     } else {
       panel.append(el('h3', recommendation?.title ?? '首题回答正确'),
-        el('p', recommendation?.reason ?? '直接交换可能改变等值记录的相对次序。需要时可以回看原课。'));
+        el('p', recommendation?.reason ?? session.success));
     }
     if (!item) return;
     const recommended = recommendation?.pages ?? [];
     function titleFor(page) {
-      return page === pages.definition && page === pages.exchange ? '稳定性与交换' :
-        page === pages.definition ? '稳定性定义' : '首轮交换';
+      const labels = topic(session.skill).pageLabels;
+      return page === pages.definition && page === pages.exchange ? labels.join('与') :
+        page === pages.definition ? labels[0] : labels[1];
     }
     function open(page, reveal) {
       start(item, { page, title: '原课回看 · ' + titleFor(page) }, reveal);
@@ -364,7 +414,7 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       actions.append(correct);
     }
     if (session.kind === 'sort' || session.attempts[0].outcome.level === 'verified') {
-      actions.append(button('新一轮练习', () => configure(item, session.pages)));
+      actions.append(button('新一轮练习', () => configure(item, session.pages, session.skill)));
     }
     const next = el('div');
     next.id = 'next-step';
@@ -397,7 +447,8 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       return;
     }
     showPanel(session.title, item ? stages[session.stage] : '出处失效');
-    panel.append(hint(session.source.name + ' · ' + picker.selectedOptions[0].textContent));
+    const point = topic(session.skill);
+    panel.append(hint([session.source.name, point?.title, picker.selectedOptions[0].textContent].filter(Boolean).join(' · ')));
     if (!item) panel.append(el('p', '原资料已删除或失效。保留本轮作答，无法继续练习或回看原件。'));
     if (item && session.kind === 'quiz') {
       const { page, time } = session.source;
@@ -430,7 +481,7 @@ export function createPractice({ $, el, button, request, post, task, status, isB
       revision++;
       review = queue;
       renderQueue();
-    } else if (session.kind === 'assessment') {
+    } else if (session.skill) {
       void refreshQueue();
     }
   }
@@ -458,7 +509,9 @@ export function createPractice({ $, el, button, request, post, task, status, isB
     showSession(data.detail);
     renderQueue();
     if (location.hash === '#reviews') {
-      $('reviews').scrollIntoView({ block: 'start' });
+      const card = Array.from($('review-state').children).find(el => el.dataset.skill === preferred);
+      card?.focus({ preventScroll: true });
+      (card ?? $('reviews')).scrollIntoView({ block: 'start' });
       window.history.replaceState(null, '', location.pathname + location.search);
     }
   }

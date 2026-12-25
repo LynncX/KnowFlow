@@ -1,4 +1,5 @@
-'use strict'
+import { watchReviews } from './skill-reminders.js'
+
 const $ = s => document.querySelector(s)
 const paths = {
  home:'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
@@ -72,6 +73,8 @@ const link = (a, text, icon = 'right') => btn(a, text + ic(icon, 16), 'cite')
 const sections = { home:['home','学习首页'], library:['folder','资料库'], path:['path','学习路径'],
   quizzes:['review','测验记录'], questions:['star','问答记录'] }
 const protocol = $('#connection')
+const realReview = document.createElement('section')
+const refreshReviews = watchReviews(realReview, '知识点练习')
 function provider() {
   if (!protocol.value) return undefined
   if (protocol.value.startsWith('preset:')) return { preset: protocol.value.slice(7) }
@@ -233,6 +236,7 @@ function render() {
   const grid = (left, right) => '<div class="layout"><div class="rail">' + left + '</div><div class="rail">' + right + '</div></div>'
   $('#page').innerHTML = route === 'home' ? grid(banner() + pathPanel(), planner() + review()) :
     route === 'library' ? grid(materials(),planner()) : route === 'path' ? grid(pathPanel(),planner() + planList()) : records()
+  if (route === 'home') $('#page .hero').after(realReview)
   for (const key of ['goal','profile']) if ($('#' + key)) $('#' + key).oninput = e => { prefs[key] = e.target.value; save() }
   if ($('#filter')) {
     $('#filter').oninput = e => { filter = e.target.value; $('#list').innerHTML = rows() }
@@ -575,6 +579,7 @@ document.addEventListener('click', e => {
     case 'delete':
       if (confirm('删除《' + item(id).name + '》及其索引？已有问答和测验记录仍将保留。')) run('正在删除…',async () => {
         await request(source(id),{method:'DELETE'})
+        refreshReviews()
         library.items = library.items.filter(i => i.id !== id)
         if (!library.items.some(i => i.series === scope)) scope = ''
         selected.delete(id)

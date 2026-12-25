@@ -5,14 +5,22 @@ const compare = (a, b) => b.updated - a.updated || b.position - a.position;
 
 function summary(session) {
   const { sessionId, kind, title, source, stage, updated, available, cursor, position } = session;
-  return { sessionId, kind, title, source, stage, updated, available, cursor, position,
+  return { sessionId, kind, title, source, stage, updated, available, cursor, position, skill: session.skill,
     score: session.attempts[0]?.outcome?.score, attemptCount: session.attempts.length,
     recommendationTitle: session.recommendation?.title };
 }
 
 export function createHistory({ $, el, button, hint, request, navigate, time }) {
   const list = $('sessions'), prev = $('history-prev'), next = $('history-next');
-  const rows = new Map(), details = new Map();
+  const rows = new Map(), details = new Map(), filter = $('history-skill');
+  let scope = '';
+  const titles = new Map();
+  function setTopics(skills) {
+    titles.clear();
+    for (const skill of skills) titles.set(skill.id, skill.title);
+    filter.replaceChildren(new Option('全部记录', ''), ...skills.map(s => new Option(s.title, s.id)));
+    filter.value = scope;
+  }
   let learner, sessions = [], cursors = [null], nextCursor, active, stale = false, version = 0;
 
   function remember(session) {
@@ -33,7 +41,7 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
       ? session.title + ' · ' + (session.score == null ? '待作答' : session.score + '/3')
       : session.recommendationTitle || labels[session.stage];
     const source = session.source.name +
-      (!session.available ? ' · 出处失效' : session.kind === 'quiz' ? ' · AI 检测' : ' · 排序');
+      ' · ' + (titles.get(session.skill) ?? 'AI 检测') + (session.available ? '' : ' · 出处失效');
     [label, source, time(session.updated)].forEach((text, i) => {
       if (row.children[i].textContent !== text) row.children[i].textContent = text;
     });
@@ -64,8 +72,9 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
     $('count').textContent = (nextCursor || !prev.hidden ? '第 ' + cursors.length + ' 页 · ' : '') + sessions.length + ' 轮';
     $('history-message').replaceChildren();
   }
-  const read = (owner, cursor, detail = false) => request('/api/practice?learner=' + owner +
-    '&view=summary&limit=' + limit + (cursor ? '&cursor=' + encodeURIComponent(cursor) : detail ? '' : '&includeDetail=0'));
+  const read = (owner, cursor, detail = false, topic = scope) => request('/api/practice?learner=' + owner +
+    '&view=summary&limit=' + limit + (topic ? '&skill=' + encodeURIComponent(topic) : '') +
+    (cursor ? '&cursor=' + encodeURIComponent(cursor) : detail ? '' : '&includeDetail=0'));
 
   function apply(data, path) {
     sessions = data.sessions;
@@ -84,6 +93,8 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
   function reset(owner, data) {
     version++;
     learner = owner;
+    scope = '';
+    setTopics(data.review?.skills ?? []);
     details.clear();
     apply(data, [null]);
     remember(data.detail);
@@ -91,17 +102,22 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
   function retry(message, action) {
     $('history-message').replaceChildren(hint(message), button('重新读取', action));
   }
-  async function turn(path) {
+  async function turn(path, target = scope) {
     const token = ++version;
     try {
-      const data = await read(learner, path.at(-1));
+      const data = await read(learner, path.at(-1), false, target);
       if (token !== version) return;
+      filter.value = scope = target;
       if (!data.sessions.length && path.length > 1) return turn([null]);
       apply(data, path);
     } catch {
-      if (token === version) retry('读取记录失败，已保留当前页。', () => turn(path));
+      if (token === version) {
+        filter.value = scope;
+        retry('读取记录失败，已保留当前页。', () => turn(path, target));
+      }
     }
   }
+  filter.onchange = () => turn([null], filter.value);
   prev.onclick = () => turn(cursors.slice(0, -1));
   next.onclick = () => turn([...cursors, nextCursor]);
 
@@ -109,9 +125,11 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
   async function merge(session) {
     const token = ++version;
     remember(session);
+    filter.value = scope;
+    if (scope && scope !== session.skill) return;
     const entry = summary(session);
     const ordered = [entry, ...sessions.filter(s => s.sessionId !== entry.sessionId)].sort(compare);
-    if (stale || cursors.length > 1 || ordered[0] !== entry) {
+    if (scope || stale || cursors.length > 1 || ordered[0] !== entry) {
       stale = true;
       try {
         const data = await read(learner);
@@ -129,6 +147,7 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
   }
   function invalidate() {
     details.clear();
+    filter.value = scope;
     stale = true;
     version++;
   }
@@ -139,6 +158,6 @@ export function createHistory({ $, el, button, hint, request, navigate, time }) 
     sessions[index] = summary(session);
     updateRow(rows.get(session.sessionId), sessions[index]);
   }
-  return { initial: owner => read(owner, null, true), reset, select, merge, invalidate, reconcile, remember,
+  return { initial: owner => read(owner, null, true, ''), reset, select, merge, invalidate, reconcile, remember, setTopics,
     get: id => details.get(id) };
 }
