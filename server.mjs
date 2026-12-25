@@ -2,7 +2,7 @@
 // KnowFlow · 2026-12-08: local prototype for evidence-linked self-study.
 // Usage: node --env-file-if-exists=.env server.mjs   (or node server.mjs --help)
 import { createServer } from 'node:http';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile, rename, readdir, rm, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +10,9 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect, parseCaptions, pageImage, frameImage, videoSegments, transcript } from './media.mjs';
 import { deepSeek, words, imageBlock, textBlock, checkPlan, checkQuiz } from './ai.mjs';
+import { findSortPages } from './anchors.mjs';
+import { learnerId, openPractice } from './practice.mjs';
+import { createPageCache } from './page-cache.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const types = { '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm' };
@@ -55,7 +58,8 @@ async function serveFile(req, res, path, type) {
 }
 
 export async function makeServer({ directory = join(root, '.knowflow'), complete = deepSeek(process.env.DEEPSEEK_API_KEY),
-    aiEnabled = Boolean(process.env.DEEPSEEK_API_KEY) } = {}) {
+    aiEnabled = Boolean(process.env.DEEPSEEK_API_KEY), now = Date.now,
+    renderPage = pageImage, pageCacheBytes } = {}) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const library = new Map();
   let writing = false, generating = false;
@@ -69,8 +73,12 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
     }
   }
   const pathOf = item => join(directory, item.id, 'source' + item.ext);
+  const pages = createPageCache({ pathOf, render: renderPage, maxBytes: pageCacheBytes,
+    isCurrent: item => library.get(item.id) === item });
+  const practice = openPractice(directory, id => library.has(id) && existsSync(pathOf(library.get(id))), now);
   const summary = ({ id, name, kind, pages, duration, cues }) =>
-    ({ id, name, kind, pages: pages?.length, duration, captions: cues?.length ?? 0 });
+    ({ id, name, kind, pages: pages?.length, duration, captions: cues?.length ?? 0,
+      suggestedPages: pages ? findSortPages(pages) : undefined });
   const get = id => library.get(id) ?? fail(404, '资料不存在或已删除。');
   async function save(item) {
     const target = join(directory, item.id, 'meta.json');
@@ -104,7 +112,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         for (const [i, text] of item.pages.entries()) {
           const page = i + 1, anchor = `a${anchors.size + 1}`;
           blocks.push(textBlock(`${anchor} | PDF 第 ${page} 页：${text.replace(/\s+/g, ' ').slice(0, 1200)}`));
-          if (!text && !await addImage(pageImage(pathOf(item), page, 950))) {
+          if (!text && !await addImage(pages.get(item, page, 950))) {
             blocks.pop();
             continue;
           }
@@ -131,13 +139,14 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   }
   async function tutor(data, quiz) {
     const item = get(data.id);
+    if (quiz) learnerId(data.learner);
     const question = words(data.question, 1500);
     if (!quiz && !question) fail(400, '请输入问题。');
     let evidence, image;
     if (item.kind === 'pdf') {
       if (!Number.isInteger(data.page) || data.page < 1 || data.page > item.pages.length) fail(400, '页码无效。');
       evidence = `PDF 第 ${data.page} 页：\n${item.pages[data.page - 1]}`;
-      image = await pageImage(pathOf(item), data.page);
+      image = await pages.get(item, data.page);
     } else {
       if (!Number.isFinite(data.time) || data.time < 0 || data.time > item.duration + 0.1) fail(400, '视频时间无效。');
       const time = Math.min(data.time, item.duration);
@@ -148,15 +157,16 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
     }
     const input = JSON.stringify({ name: item.name, profile: words(data.profile, 2000),
       goal: words(data.goal, 2000), evidence, question });
-    return complete(quiz
+    const result = await complete(quiz
       ? '根据当前证据和学习基础，生成 3 道不重复的单选题；4 个互异选项，answer 是从 0 开始的正确选项编号。证据不足时不要硬出题，返回 {"insufficient":"原因"}；否则返回 {"questions":[{"prompt":"题干","options":["A","B","C","D"],"answer":0,"explanation":"解析及资料依据"}]}'
       : '围绕当前页或视频位置解答，区分原资料与补充知识，注明依据或承认证据不足。格式：{"answer":"解释"}',
       image.length ? [textBlock(input), imageBlock(image)] : input,
       quiz ? v => checkQuiz(v) ?? (words(v?.insufficient, 600) ? { insufficient: words(v.insufficient, 600) } : null)
         : v => words(v?.answer, 8000) ? { answer: words(v.answer, 8000) } : null);
+    return quiz && result.questions ? practice.startQuiz(item, data, result.questions) : result;
   }
 
-  return createServer({ requestTimeout: 300_000 }, async (req, res) => {
+  const server = createServer({ requestTimeout: 300_000 }, async (req, res) => {
     try {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
@@ -172,14 +182,39 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/demo.js': ['demo.js', 'text/javascript'],
         '/mark.svg': ['mark.svg', 'image/svg+xml'],
         '/classic': ['index.html', 'text/html'],
+        '/selection-sort.pdf': ['selection-sort.pdf', 'application/pdf'],
+        '/practice.js': ['practice.js', 'text/javascript'],
+        '/history.js': ['history.js', 'text/javascript'],
         '/app.js': ['app.js', 'text/javascript'],
         '/style.css': ['style.css', 'text/css']
       };
       if ((method === 'GET' || method === 'HEAD') && Object.hasOwn(assets, p)) {
         const [file, type] = assets[p];
-        return await serveFile(req, res, join(root, 'public', file), type + '; charset=utf-8');
+        return await serveFile(req, res, join(root, 'public', file), type.startsWith('text/') ? type + '; charset=utf-8' : type);
       }
       if (method === 'GET' && p === '/api/library') return json(res, 200, { aiEnabled, items: [...library.values()].map(summary) });
+      const session = /^\/api\/practice\/([^/]+)$/.exec(p);
+      if (method === 'GET' && (p === '/api/practice' || p === '/api/reviews' || session)) {
+        const query = url.searchParams, learner = query.get('learner') ?? 'me';
+        if (p === '/api/reviews') return json(res, 200, practice.reviews(learner));
+        if (session) return json(res, 200, practice.detail(learner, session[1]));
+        const view = query.get('view');
+        if (view === 'summary') {
+          return json(res, 200, practice.summary(learner, {
+            limit: Number(query.get('limit') ?? 30), cursor: query.get('cursor'),
+            includeDetail: query.get('includeDetail') !== '0'
+          }));
+        }
+        if (view === 'bindings') return json(res, 200, practice.bindings(learner, query.get('source')));
+        return json(res, 200, practice.overview(learner));
+      }
+      if (method === 'POST' && ['/api/practice', '/api/attempts', '/api/retests'].includes(p)) {
+        const data = await body(req);
+        if (writing) fail(409, '资料正在更新，请稍后重试。');
+        if (p === '/api/attempts') return json(res, 200, practice.submit(data));
+        if (p === '/api/retests') return json(res, 200, practice.retest(data));
+        return json(res, 201, practice.startSort(get(data.id), data));
+      }
       const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|captions))?$/.exec(p);
       if (match && (method === 'GET' || method === 'HEAD') && match[2] === 'file') {
         const item = get(match[1]);
@@ -187,9 +222,9 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       }
       if (match && method === 'GET' && match[2] === 'page') {
         const item = get(match[1]), page = Number(url.searchParams.get('n'));
-        if (item.kind !== 'pdf' || !Number.isInteger(page) || page < 1 || page > item.pages.length) fail(404, '页码无效。');
-        const bytes = await pageImage(pathOf(item), page).catch(e => fail(422, e.message));
-        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=86400' });
+        const bytes = await pages.get(item, page).catch(e => fail(e.status ?? 422, e.message));
+        if (!bytes.length) fail(422, '该页未能生成预览，请重试。');
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
         return res.end(bytes);
       }
       if (method === 'POST' && ['/api/plan', '/api/ask', '/api/quiz'].includes(p)) {
@@ -201,7 +236,8 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           return json(res, 200, p === '/api/plan' ? await plan(data) : await tutor(data, p === '/api/quiz'));
         } finally { generating = false; }
       }
-      const upload = method === 'POST' && p === '/api/media';
+      const sample = method === 'POST' && p === '/api/media/sample';
+      const upload = sample || (method === 'POST' && p === '/api/media');
       const caption = match && method === 'POST' && match[2] === 'captions';
       const remove = match && method === 'DELETE' && !match[2];
       if (!(upload || caption || remove)) fail(404, '页面或接口不存在。');
@@ -209,16 +245,24 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       writing = true;
       try {
         if (upload) {
-          const name = words(url.searchParams.get('name'), 240), ext = extname(name).toLowerCase();
+          if (sample) {
+            req.resume();
+            const existing = [...library.values()].find(item => item.sample && existsSync(pathOf(item)));
+            if (existing) return json(res, 200, summary(existing));
+          }
+          const name = sample ? '简单选择排序.pdf' : words(url.searchParams.get('name'), 240);
+          const ext = extname(name).toLowerCase();
           if (!Object.hasOwn(types, ext)) fail(415, '请选择 PDF、MP4 或 WebM 文件。');
           const length = Number(req.headers['content-length']);
-          if (!Number.isSafeInteger(length) || length < 1 || length > maxUpload) fail(413, '文件不能为空或超过 512 MiB。');
+          if (!sample && (!Number.isSafeInteger(length) || length < 1 || length > maxUpload)) fail(413, '文件不能为空或超过 512 MiB。');
           const id = randomUUID(), dir = join(directory, id);
           await mkdir(dir, { mode: 0o700 });
           try {
             const item = { id, name, ext };
             const path = pathOf(item);
-            await pipeline(req, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
+            if (sample) item.sample = true;
+            const input = sample ? createReadStream(join(root, 'public', 'selection-sort.pdf')) : req;
+            await pipeline(input, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
             Object.assign(item, await inspect(path, ext).catch(e => fail(422, e.message)));
             await save(item);
             return json(res, 201, summary(item));
@@ -234,8 +278,15 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           await save(next);
           return json(res, 200, summary(next));
         }
-        await rm(join(directory, item.id), { recursive: true, force: true });
+        // Hide the original before the first asynchronous deletion step.
         library.delete(item.id);
+        pages.invalidate(item.id);
+        try {
+          await rm(join(directory, item.id), { recursive: true, force: true });
+        } catch (error) {
+          library.set(item.id, item);
+          throw error;
+        }
         return json(res, 200, { ok: true });
       } finally { writing = false; }
     } catch (e) {
@@ -245,6 +296,9 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       json(res, e.status ?? 500, { error: e.status ? e.message : '处理失败，请检查资料或终端日志。' });
     }
   });
+  server.once('close', pages.clear);
+  server.once('close', practice.close);
+  return server;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

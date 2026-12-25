@@ -1,4 +1,5 @@
 'use strict';
+import { createPractice } from './practice.js';
 const $ = id => document.getElementById(id);
 const storeKey = 'knowflow-v1';
 function readState() {
@@ -7,7 +8,7 @@ function readState() {
 }
 let saved = readState();
 let items = [], selected = new Set(), plan = { steps: [], note: '' };
-let active, player, busy = false, aiEnabled = false;
+let active, player, busy = false, aiEnabled = false, pageRequest = 0;
 const profileIds = ['background', 'level', 'budget', 'goal'];
 for (const id of profileIds) {
   $(id).value = typeof saved[id] === 'string' ? saved[id] : '';
@@ -28,6 +29,7 @@ function el(tag, content = '') {
 function button(label, action) {
   const b = el('button', label);
   b.type = 'button';
+  b.disabled = busy === 'all';
   b.addEventListener('click', action);
   return b;
 }
@@ -36,24 +38,35 @@ function status(message, error = false) {
   $('status').classList.toggle('error', error);
 }
 function syncButtons() {
-  for (const control of document.querySelectorAll('button, input, textarea')) {
-    control.disabled = busy || (control.hasAttribute('data-ai') && !aiEnabled);
+  for (const control of document.querySelectorAll('button, input, textarea, select')) {
+    control.disabled = Boolean(busy) || (control.hasAttribute('data-ai') && !aiEnabled);
   }
+  syncReader();
+}
+function syncReader() {
   const pdf = active?.item.kind === 'pdf';
-  $('prev').disabled = busy || !pdf || active.page === 1;
-  $('next').disabled = busy || !pdf || active.page === active.item.pages;
+  $('prev').disabled = busy === 'all' || !pdf || active.page === 1;
+  $('next').disabled = busy === 'all' || !pdf || active.page === active.item.pages;
 }
 async function request(path, options) {
   const result = await fetch(path, options);
   const data = await result.json().catch(() => null);
-  if (!result.ok || data === null) throw new Error(data?.error ?? `请求失败（HTTP ${result.status}）`);
+  if (!result.ok || data === null) {
+    throw Object.assign(new Error(data?.error ?? `请求失败（HTTP ${result.status}）`), { status: result.status });
+  }
   return data;
 }
 const post = (path, data) => request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
-async function task(message, work, done) {
+async function task(message, work, done, scope = 'all') {
   if (busy) return;
-  busy = true;
-  syncButtons();
+  busy = scope;
+  const sync = scope === 'all' ? syncButtons : () => {
+    // Keep the viewer and profile fields usable while one answer is being saved.
+    for (const id of ['exercise', 'history', 'reviews', 'materials']) $(id).inert = Boolean(busy);
+    $('learner').disabled = Boolean(busy);
+    for (const b of document.querySelectorAll('[data-ai]')) b.disabled = Boolean(busy) || !aiEnabled;
+  };
+  sync();
   status(message);
   try {
     await work();
@@ -62,7 +75,7 @@ async function task(message, work, done) {
     status(error.message || '处理失败，请重试。', true);
   } finally {
     busy = false;
-    syncButtons();
+    sync();
   }
 }
 const clock = seconds => {
@@ -70,6 +83,15 @@ const clock = seconds => {
   return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
 };
 const source = item => '/api/media/' + item.id;
+const practice = createPractice({
+  $, el, button, request, post, task, status, isBusy: () => Boolean(busy), start, closeStudy, clock,
+  findItem: id => items.find(item => item.id === id), currentPage: () => active?.page,
+  reading: id => active?.item.id === id,
+  async refreshLibrary() {
+    ({ items } = await request('/api/library'));
+    renderLibrary();
+  }
+});
 function attach(item) {
   const input = el('input');
   input.type = 'file';
@@ -91,7 +113,6 @@ function attach(item) {
 function renderLibrary() {
   const list = $('library');
   list.replaceChildren();
-  if (!items.length) list.append(el('li', '尚未导入资料。'));
   for (const item of items) {
     const row = el('li'), label = el('label'), check = el('input');
     check.type = 'checkbox';
@@ -99,24 +120,21 @@ function renderLibrary() {
     check.addEventListener('change', () => { check.checked ? selected.add(item.id) : selected.delete(item.id); persist(); });
     label.append(check, ` ${item.name} · ${item.kind === 'pdf' ? item.pages + ' 页' : clock(item.duration) + (item.captions ? ' · 有字幕' : ' · 无字幕')}`);
     row.append(label, button('预览', () => start(item, {})));
+    if (item.kind === 'pdf') row.append(button('排序练习', () => practice.configure(item)));
     if (item.kind === 'video') row.append(button('导入 / 替换字幕', () => attach(item)));
     row.append(button('删除', () => {
-      if (!confirm(`删除《${item.name}》及其索引、字幕和路径条目？`)) return;
+      if (!confirm(`删除《${item.name}》及其索引、字幕和路径条目？已保存的作答将保留，但无法再回看原件。`)) return;
       void task('正在删除…', async () => {
         await request(source(item), { method: 'DELETE' });
         items = items.filter(i => i.id !== item.id);
         selected.delete(item.id);
-        if (active?.item.id === item.id) {
-          active = undefined; player = undefined;
-          $('study').hidden = true;
-          $('viewer').replaceChildren();
-          clearTutor();
-        }
+        if (active?.item.id === item.id) closeStudy();
         plan.steps = plan.steps.filter(step => step.id !== item.id);
         if (!plan.steps.length) plan.note = '';
         persist();
         renderLibrary();
         renderPlan();
+        await practice.load();
       }, '资料已删除。');
     }));
     list.append(row);
@@ -139,6 +157,16 @@ function clearTutor() {
   $('answer').replaceChildren();
   $('questions').replaceChildren();
 }
+function closeStudy() {
+  player?.pause();
+  active = undefined;
+  player = undefined;
+  $('study').hidden = true;
+  pageRequest++;
+  $('viewer').removeAttribute('aria-busy');
+  $('viewer').replaceChildren();
+  clearTutor();
+}
 function updateAnchor() {
   if (!active) return;
   const { item, step, page } = active;
@@ -148,17 +176,31 @@ function updateAnchor() {
 }
 function showPage(page) {
   active.page = page;
-  const image = el('img');
+  const token = ++pageRequest, viewer = $('viewer'), image = el('img');
+  viewer.setAttribute('aria-busy', 'true');
   image.alt = `PDF 第 ${page} 页`;
-  image.src = source(active.item) + '/page?n=' + page;
   $('pdf-original').href = source(active.item) + '/file#page=' + page;
-  image.onerror = () => { if (image.isConnected) status('PDF 页预览失败；可尝试打开原 PDF。', true); };
-  $('viewer').replaceChildren(image);
+  image.onload = () => {
+    if (token === pageRequest) viewer.setAttribute('aria-busy', 'false');
+  };
+  image.onerror = () => {
+    if (token !== pageRequest) return;
+    const message = el('p', '本页预览失败，请重试或打开原 PDF。');
+    message.setAttribute('role', 'alert');
+    viewer.setAttribute('aria-busy', 'false');
+    viewer.replaceChildren(message, button('重试本页', () => showPage(page)));
+  };
+  viewer.replaceChildren(image);
+  image.src = source(active.item) + '/page?n=' + page;
   clearTutor();
   updateAnchor();
-  syncButtons();
+  syncReader();
 }
-function start(item, step) {
+function start(item, step, reveal = true) {
+  $('use-page')?.remove();
+  const keepPage = item.kind === 'pdf' && active?.item.id === item.id && active.page === (step.page ?? 1) &&
+    $('viewer').querySelector('img');
+  player?.pause();
   active = { item, step };
   player = undefined;
   $('study').hidden = false;
@@ -166,8 +208,11 @@ function start(item, step) {
   $('pdf-tools').hidden = item.kind !== 'pdf';
   clearTutor();
   $('question').value = '';
-  if (item.kind === 'pdf') showPage(step.page ?? 1);
+  if (keepPage) active.page = step.page ?? 1;
+  else if (item.kind === 'pdf') showPage(step.page ?? 1);
   else {
+    pageRequest++;
+    $('viewer').removeAttribute('aria-busy');
     const video = el('video');
     player = video;
     video.controls = true;
@@ -182,25 +227,32 @@ function start(item, step) {
     video.src = source(item) + '/file';
     $('viewer').replaceChildren(video);
     updateAnchor();
-    syncButtons();
+    syncReader();
   }
-  $('study-title').focus();
+  if (reveal) {
+    $('study-title').focus({ preventScroll: true });
+    $('study').scrollIntoView({ block: 'start' });
+  }
 }
 $('prev').onclick = () => showPage(active.page - 1);
 $('next').onclick = () => showPage(active.page + 1);
+async function importMedia(file) {
+  const path = file ? '/api/media?name=' + encodeURIComponent(file.name) : '/api/media/sample';
+  const item = await request(path, { method: 'POST', body: file });
+  if (!items.some(i => i.id === item.id)) items.push(item);
+  selected.add(item.id);
+  $('file').value = '';
+  persist();
+  renderLibrary();
+  if (item.suggestedPages?.definition || item.suggestedPages?.exchange) await practice.configure(item);
+  else start(item, {});
+}
 $('upload').onsubmit = event => {
   event.preventDefault();
   const file = $('file').files[0];
-  if (!file) return;
-  void task('正在导入与建立索引…', async () => {
-    const item = await request('/api/media?name=' + encodeURIComponent(file.name), { method: 'POST', body: file });
-    items.push(item);
-    selected.add(item.id);
-    $('file').value = '';
-    persist();
-    renderLibrary();
-  }, '资料已导入并自动勾选。');
+  if (file) void task('正在导入与建立索引…', () => importMedia(file), '资料已导入并自动勾选。');
 };
+$('sample').onclick = () => void task('正在导入示例课件…', () => importMedia(), '请核对示例中的两处讲解后开始练习。');
 $('plan-form').onsubmit = event => {
   event.preventDefault();
   void task('AI 正在分析资料并生成路径。视频和扫描件可能较慢…', async () => {
@@ -225,43 +277,11 @@ $('ask-form').onsubmit = event => {
     $('answer').textContent = `依据位置：${input.at}\n${result.answer}`;
   }, '回答已生成。');
 };
-function renderQuiz(data, at) {
-  const panel = $('questions');
-  panel.replaceChildren(el('h3', '检测题 · ' + at));
-  if (data.insufficient) { panel.append(el('p', data.insufficient)); return; }
-  const form = el('form'), results = el('p');
-  const groups = data.questions.map((q, i) => {
-    const field = el('fieldset');
-    field.append(el('legend', `第 ${i + 1} 题：${q.prompt}`));
-    const options = q.options.map((option, j) => {
-      const label = el('label'), radio = el('input');
-      radio.type = 'radio'; radio.name = 'q' + i; radio.required = true;
-      label.append(radio, ' ' + option);
-      field.append(label);
-      return radio;
-    });
-    const feedback = el('p');
-    field.append(feedback);
-    form.append(field);
-    return { q, options, feedback };
-  });
-  form.append(el('button', '判题'), results);
-  form.onsubmit = event => {
-    event.preventDefault();
-    let score = 0;
-    for (const { q, options, feedback } of groups) {
-      const correct = options[q.answer].checked;
-      if (correct) score++;
-      feedback.textContent = `${correct ? '正确' : '错误'} · 正确答案：${q.options[q.answer]}\n${q.explanation}`;
-    }
-    results.textContent = `答对 ${score} / ${groups.length} 题。`;
-  };
-  panel.append(form);
-}
 $('quiz').onclick = () => void task('AI 正在出题…', async () => {
-  const input = context();
-  renderQuiz(await post('/api/quiz', input), input.at);
-}, '已更新检测题区域。');
+  const result = await post('/api/quiz', { ...context(), learner: practice.learner() });
+  if (result.insufficient) $('questions').textContent = result.insufficient;
+  else await practice.accept(result);
+}, '检测题已更新。');
 void task('正在加载资料库…', async () => {
   ({ items, aiEnabled } = await request('/api/library'));
   const has = id => items.some(i => i.id === id);
@@ -269,7 +289,9 @@ void task('正在加载资料库…', async () => {
   if (Array.isArray(saved.plan?.steps)) plan = { ...saved.plan, steps: saved.plan.steps.filter(s => s && has(s.id)) };
   renderLibrary();
   renderPlan();
+  $('goals').open = aiEnabled || Boolean(plan.steps.length);
+  await practice.load();
   $('generate').title = aiEnabled ? '' : '请在服务端配置密钥后重启';
 }, '资料库已加载。').then(() => {
-  if (!aiEnabled && !$('status').classList.contains('error')) status('未配置 API Key：可导入和预览，AI 功能暂不可用。');
+  if (!aiEnabled && !$('status').classList.contains('error')) status('离线模式 · 可导入课件、完成排序练习并回看原页。在线 AI 暂未启用。');
 });

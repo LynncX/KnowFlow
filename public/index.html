@@ -3,34 +3,32 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>知序 · KnowFlow</title>
+<title>知序 KnowFlow · 本地学习空间</title>
+<link rel="icon" href="/mark.svg">
 <link rel="stylesheet" href="/style.css">
-<script src="/app.js" defer></script>
+<script type="module" src="/app.js"></script>
 </head>
 <body>
-<header><h1>知序 · KnowFlow</h1><p>从你的资料中找到下一段值得学的内容。</p></header>
-<main>
+<header><div class="wrap bar">
+<h1><img src="/mark.svg" alt="" width="29">知序 KnowFlow <small>本地学习空间</small></h1>
+<label class="profile">学习档案 <select id="learner"><option value="me">档案 A</option><option value="peer">档案 B</option></select></label>
+</div></header>
+<main class="wrap">
 <p id="status" role="status" aria-live="polite">加载中…</p>
-<section>
-<h2>导入资料</h2>
-<form id="upload"><label>PDF 或视频 <input id="file" type="file" accept=".pdf,.mp4,.webm" required></label><button>导入</button></form>
-<p class="hint">PDF（最多 250 页）或 MP4（H.264）、WebM，单文件最多 512 MiB。可给视频补充 SRT/VTT 字幕；没有字幕时 AI 只看画面。</p>
+<div class="workspace">
+<div class="column">
+<section id="materials">
+<div class="bar"><h2>学习资料</h2><button type="button" id="sample" class="link">试用示例 PDF</button></div>
+<form id="upload"><input aria-label="PDF 或视频" id="file" type="file" accept=".pdf,.mp4,.webm" required><button class="primary">导入资料</button></form>
+<p class="hint">支持 PDF（最多 250 页）、MP4 和 WebM，单文件最多 512 MiB。可为视频补充 SRT/VTT 字幕。</p>
 <ul id="library"></ul>
 </section>
-<section>
-<h2>我的学习目标</h2>
-<form id="plan-form">
-<label>个人背景 <input id="background" maxlength="300" placeholder="例如：大二计算机专业"></label>
-<label>已有基础 <textarea id="level" maxlength="700" rows="2" placeholder="例如：会 Python，但不了解数据结构"></textarea></label>
-<label>可用时间 <input id="budget" maxlength="100" placeholder="例如：今天 45 分钟"></label>
-<label>我想学 <textarea id="goal" required maxlength="1500" rows="2" placeholder="例如：理解堆的性质并能手写堆排序"></textarea></label>
-<p class="hint">勾选上方资料后生成路径。使用 AI 时，填写的背景与目标、相关资料文本或图片会发送给 DeepSeek；请勿上传敏感资料。</p>
-<button id="generate" data-ai>生成推荐路径</button>
-</form>
-<details open><summary>推荐路径</summary><p id="plan-note"></p><ol id="steps"></ol></details>
+<section id="practice" tabindex="-1" aria-labelledby="practice-title">
+<div class="bar"><h2 id="practice-title">定向练习</h2><span id="phase" class="tag">离线可用</span></div>
+<div id="exercise"></div>
 </section>
 <section id="study" hidden>
-<h2 tabindex="-1" id="study-title">开始学习</h2>
+<div class="bar"><h2 tabindex="-1" id="study-title">开始学习</h2><button type="button" class="link" id="return-practice">返回练习 ↑</button></div>
 <p id="anchor"></p>
 <div id="pdf-tools" hidden><button type="button" id="prev">上一页</button> <button type="button" id="next">下一页</button> · <a id="pdf-original" target="_blank" rel="noopener">打开原 PDF</a></div>
 <div id="viewer"></div>
@@ -41,6 +39,37 @@
 <div id="answer" aria-live="polite"></div>
 <div id="questions"></div>
 </section>
+<section>
+<details id="goals">
+<summary>我的学习目标与 AI 路径</summary>
+<form id="plan-form">
+<label>个人背景 <input id="background" maxlength="300" placeholder="例如：大二计算机专业"></label>
+<label>已有基础 <textarea id="level" maxlength="700" rows="2" placeholder="例如：会 Python，但不了解数据结构"></textarea></label>
+<label>可用时间 <input id="budget" maxlength="100" placeholder="例如：今天 45 分钟"></label>
+<label>我想学 <textarea id="goal" required maxlength="1500" rows="2" placeholder="例如：理解堆的性质并能手写堆排序"></textarea></label>
+<p class="hint">勾选上方资料后生成路径。使用 AI 时，填写的背景与目标、相关资料文本或图片会发送给 DeepSeek；请勿上传敏感资料。</p>
+<button id="generate" data-ai>生成推荐路径</button>
+</form>
+<details open><summary>推荐路径</summary><p id="plan-note"></p><ol id="steps"></ol></details>
+</details>
+</section>
+</div>
+<aside>
+<section id="reviews" tabindex="-1" aria-labelledby="reviews-title">
+<div class="bar"><h2 id="reviews-title">复习队列</h2><button class="link" type="button" id="refresh-reviews">刷新</button></div>
+<div id="review-state" aria-live="polite"></div>
+</section>
+<section id="history">
+<div class="bar"><h2>作答记录</h2><span id="count" class="hint"></span></div>
+<p class="hint">本机保存，切换档案可查看另一份记录。</p>
+<div id="sessions"></div>
+<div id="history-message" role="status"></div>
+<div class="bar" id="history-pages">
+<button type="button" id="history-prev" hidden>上一页记录</button>
+<button type="button" id="history-next" hidden>下一页记录</button>
+</div>
+</section></aside>
+</div>
 </main>
 </body>
 </html>

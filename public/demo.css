@@ -16,6 +16,18 @@ h3{font-size:18px;letter-spacing:-.3px}
 aside{position:fixed;inset:0 auto 0 0;width:var(--nav);display:flex;flex-direction:column;padding:32px 18px 22px;background:white;border-right:1px solid var(--border);overflow:auto;z-index:4}
 .brand{font:bold 24px Arial;letter-spacing:-1px;margin:0 12px 8px;gap:9px}
 aside small{margin:36px 15px 11px;color:#979daf;letter-spacing:1px}
+.classic-link{display:flex;align-items:center;justify-content:space-between;margin:16px 0 0;padding:10px 15px;border-radius:10px;color:#4540d0;background:#f1f1ff;text-decoration:none;font-weight:600}
+.classic-link:hover{background:#e7e7ff}
+.classic-link+small{margin-top:18px}
+.real-review{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 var(--gap);padding:10px 16px;background:white;border:1px solid var(--border);border-radius:13px;color:#4c5571;text-decoration:none;font-size:13px}
+.real-review>div,.real-review>span{display:flex;align-items:center;gap:6px}
+.real-review>div{flex-wrap:wrap;gap:3px 16px}
+.real-review strong{font-size:14px;color:var(--ink)}
+.real-review>span{flex:none;color:#4540d0;font-weight:600;padding:5px 9px;border-radius:8px}
+.real-review.ready{background:#eefaf7;color:#17655f;border-color:#c2e8df}
+.real-review.ready>span{background:#11766f;color:white}
+.real-review:hover{border-color:#918eff}
+.real-review:focus-visible{outline:3px solid #969af9;outline-offset:2px}
 aside button{flex:none;height:46px;justify-content:start;text-align:left;padding:0 16px;gap:14px;color:#555d74;font-size:15px;margin:2px 0;font-weight:500}
 .on{color:var(--blue);background:#eeefff;font-weight:bold}
 em{margin-left:auto;font:600 12px Arial;background:#eeefff;color:var(--blue);padding:4px 8px;border-radius:7px}
@@ -198,6 +210,9 @@ output{position:fixed;bottom:25px;left:50%;transform:translate(-50%,20px);backgr
  .slide{min-height:205px}
 }
 @media(max-width:680px){
+ .real-review{font-size:12px;padding:10px 11px;gap:6px}
+ .real-review>div{display:grid;text-wrap:balance;word-break:keep-all}
+ .real-review>span{gap:3px;padding:6px}
  .rail{grid-template-columns:minmax(0,1fr)}
  .tools span,.bell{display:none}
  .tools .primary{width:40px;padding:0}
@@ -250,7 +265,7 @@ article p{margin:8px 0;line-height:1.8;color:#646982}
 .assistant{margin-bottom:0}
 .assistant button{margin-top:22px}
 dialog .heading h3{min-width:0}
-@media(max-width:375px){.hero p{font-size:11px}.tools{gap:3px}.cards{scale:.8;right:7%}.tasks .spread{gap:10px}}
+@media(max-width:375px){h1 span{display:none}.hero p{font-size:11px}.tools{gap:3px}.cards{scale:.8;right:7%}.tasks .spread{gap:10px}}
 .slide{background-image:radial-gradient(#ffffff15 .8px,transparent 1px),radial-gradient(circle at top right,#6c62eb,transparent 65%);background-size:15px 15px,100% 100%;gap:15px}
 .flow{display:flex;align-items:center;gap:8px;width:96%;max-width:420px}
 .flow span{padding:13px 2px;flex:1;border:1px solid #ffffff42;border-radius:10px;background:#f5f4ff12}

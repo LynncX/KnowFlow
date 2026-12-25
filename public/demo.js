@@ -48,6 +48,7 @@ const nav=['学习首页','资料库','学习路径','智能复习','我的收�
 const topics=['Transformer','深度学习','线性代数']
 let page=0,hero=0,filter=0,week=0,topic='',active=0,playing=false,review=false,timer
 const modal=$('dialog')
+let refreshAfterDialog=false
 const minute=n=>String(n).padStart(2,'0')
 const stamp=n=>minute(Math.floor(n/60))+':'+minute(n%60)
 const pdf=i=>lessons[i][2]==='pdf'
@@ -55,6 +56,46 @@ const pos=i=>s.pos[i]??0
 const loc=(i,n=pos(i))=>pdf(i)?'第 '+(n+1)+' 页':stamp(n)
 const limit=i=>pdf(i)?12:1200
 const progress=i=>s.done.includes(i)?100:Math.round(pos(i)/limit(i)*100)
+// Keep real practice separate from the simulated tasks and scores in s.
+const realReview=location.protocol==='file:'?null:document.createElement('a')
+let reviewRequest=0,reviewTimer
+async function refreshRealReview(){
+ if(!realReview||document.hidden)return
+ clearTimeout(reviewTimer)
+ const version=++reviewRequest
+ const learner=localStorage.getItem('knowflow-learner')==='peer'?'peer':'me'
+ const profile=learner==='peer'?'B':'A'
+ let label='查看进度',info='简单选择排序',ready=false
+ try{
+  const response=await fetch('/api/reviews?learner='+learner,{cache:'no-store'})
+  if(!response.ok)throw new Error()
+  const {mastery,tasks,activeId,now}=await response.json()
+  if(version!==reviewRequest)return
+  const task=tasks[0]
+  const level={unassessed:'未测',needs_work:'待巩固',passed:'初步通过',verified:'隔日通过'}[mastery.level]
+  info+=' · '+level
+  if(!activeId&&task?.available===false){
+   info+=' · 原资料已失效'
+   label='查看记录'
+  }else if(activeId||task?.ready){
+   ready=true
+   label=activeId?'继续练习':task.kind==='retry'?'立即重练':'开始复习'
+   info+=activeId?' · 练习进行中':task.kind==='retry'?' · 本轮待重练':' · 次日复习已到期'
+  }else if(task){
+   const date=new Date(task.dueAt)
+   info+=' · '+(date.getMonth()+1)+' 月 '+date.getDate()+' 日复习'
+   label='查看安排'
+   if(task.dueAt>now)reviewTimer=setTimeout(refreshRealReview,Math.max(1000,task.dueAt-now+100))
+  }else if(mastery.level==='unassessed')label='去练习'
+ }catch{
+  if(version!==reviewRequest)return
+  info='暂时无法读取复习安排'
+  label='进入练习'
+ }
+ realReview.className='real-review'+(ready?' ready':'')
+ realReview.href='/classic#reviews'
+ realReview.innerHTML=`<div><strong>真实课件 · 档案 ${profile}</strong><span>${esc(info)}</span></div><span>${label}${ic('arrow',16)}</span>`
+}
 function toast(t){
  $('output').textContent=t
  $('output').classList.add('show')
@@ -63,7 +104,8 @@ function toast(t){
 }
 function side(){
  $('aside').innerHTML=`<div class="brand">${logo}KnowFlow</div>
- <small>学习空间</small>
+ ${location.protocol === 'file:' ? '' : '<a class="classic-link" href="/classic">真实课件练习 <span aria-hidden="true">→</span></a>'}
+ <small>学习空间 · 示例</small>
  ${nav.map((n,i)=>btn('nav:'+i,ic(['grid','folder','path','review','save','star'][i])+n+(i===3&&s.due.length?'<em>'+s.due.length+'</em>':''),!topic&&page===i?'on':'')).join('')}
  <small>我的专题</small>
  ${topics.map((t,i)=>btn('topic:'+i,'<i class="point p'+i+'"></i>'+t,t===topic?'on':'')).join('')}
@@ -89,7 +131,42 @@ function banner(){
  <div class="flex">${btn('learn:'+i,ic('play',15,true)+'继续学习','white')}${bookmark(i)}</div></div>
  <div class="dots">${[0,1,2].map(k=>btn('hero:'+k,'',k===hero?'selected':'','切换至'+lessons[k][0])).join('')}</div></section>`
 }
-const bookmark=i=>btn('save:'+i,ic('save',18,s.saved.includes(i)),'bookmark',s.saved.includes(i)?'取消收藏':'收藏')
+const bookmarkLabel=saved=>saved?'取消收藏':'收藏'
+function bookmark(i){
+ const saved=s.saved.includes(i),label=bookmarkLabel(saved)
+ return `<button type="button" class="bookmark" data-a="save:${i}" aria-pressed="${saved}" title="${label}" aria-label="${label}">${ic('save',18,saved)}</button>`
+}
+function toggleBookmark(i){
+ const saved=!s.saved.includes(i),label=bookmarkLabel(saved)
+ s.saved=saved?[i,...s.saved]:s.saved.filter(n=>n!==i)
+ save()
+ const selector='[data-a="save:'+i+'"]'
+ for(const button of document.querySelectorAll(selector)){
+  button.title=label
+  button.setAttribute('aria-label',label)
+  button.setAttribute('aria-pressed',String(saved))
+  button.querySelector('svg').setAttribute('fill',saved?'currentColor':'none')
+ }
+ if(page===4){
+  const group=$('main .group'),heading=group.querySelector('h3')
+  heading.textContent='收藏片段 · '+s.saved.length
+  if(saved){
+   group.querySelector('.empty')?.remove()
+   heading.parentElement.insertAdjacentHTML('afterend',row(i))
+  }else{
+   const removed=group.querySelector(selector).closest('.row')
+   const adjacent=removed.nextElementSibling||removed.previousElementSibling
+   removed.remove()
+   if(!s.saved.length)group.insertAdjacentHTML('beforeend',empty())
+   heading.tabIndex=-1
+   if(!modal.open){
+    const target=adjacent.querySelector('.bookmark')||heading
+    target.focus()
+   }
+  }
+ }
+ if(!modal.open)toast(saved?'已加入我的收藏':'已取消收藏')
+}
 function activity(){
  const hours=week?[27,51,30,40,54,33,49]:[36,62,43,76,52,68,48+s.history.length*2]
  const total=hours.reduce((a,b)=>a+b)
@@ -125,14 +202,16 @@ function recall(){
  ${s.due.length?btn('review:'+s.due[0],'开始复习'+ic('arrow',16),'primary'):btn('nav:3','查看复习记录','primary')}</section>`
 }
 function render(){
+ refreshAfterDialog=false
  side()
  const d=new Date(),h=d.getHours()
  const title=topic||nav[page]
  $('main').innerHTML=`<header><div class="flex">${btn('menu',ic('menu'),'mobile','导航')}<div><h1>${page?title:(h<6?'夜深了':h<12?'上午好':h<18?'下午好':'晚上好')+'，'+esc(s.name)+' <span>👋</span>'}</h1>
- <p>${page?["","管理你的多模态学习材料",'根据可用时间和掌握度安排学习顺序','按记忆状态安排下一次练习','随时回到收藏的学习片段','根据当前知识点提供提示'][page]:`${d.getMonth()+1} 月 ${d.getDate()} 日　星期${'日一二三四五六'[d.getDay()]}　·　今天也要保持好奇心`}</p></div></div>
+ <p>${page?["","管理你的多模态学习材料",'根据可用时间和掌握度安排学习顺序','按记忆状态安排下一次练习','随时回到收藏的学习片段','根据当前知识点提供提示'][page]:`${d.getMonth()+1} 月 ${d.getDate()} 日　星期${'日一二三四五六'[d.getDay()]}　·　${realReview?'示例学习空间':'今天也要保持好奇心'}`}</p></div></div>
  <div class="flex tools">${btn('search',ic('search')+'<span>搜索资料、知识点</span><kbd>Ctrl K</kbd>','search','搜索')}${btn('bell',ic('bell',21),s.read?'bell':'bell unread','通知')}${btn('import',ic('plus')+'<span>导入资料</span>','primary','导入资料')}</div></header>
  ${page?subpage():`<div class="layout">${banner()}${activity()}${tasks()}<div class="rail">${recall()}<section class="panel"><div class="flex spread"><h3>掌握度</h3>${btn('nav:2','学习路径'+ic('right',14),'quiet')}</div>${topics.map((t,k)=>btn('topic:'+k,`<i class="point p${k}"></i>${t}<progress value="${mastery(t)}" max="100"></progress>${mastery(t)}%`,'skill')).join('')}</section></div></div>`}`
  document.querySelectorAll(".bars i").forEach(el=>el.style.height=el.dataset.height)
+ if(!page&&realReview)$('main header').after(realReview)
 }
 
 function mastery(t){
@@ -220,6 +299,7 @@ function learn(i){
  $('#ask').onsubmit=e=>{e.preventDefault();ask($('#ask input').value);$('#ask input').value=''}
 }
 function seek(n){
+ if(page===0||page===2)refreshAfterDialog=true
  s.pos[active]=n
  $('.slide').innerHTML=slide(active)
  $('#position').textContent=loc(active)
@@ -235,6 +315,7 @@ function togglePlay(){
 }
 setInterval(()=>{if(playing)seek(pos(active)+1)},1000)
 function ask(q){
+ if(page===5)refreshAfterDialog=true
  const l=lessons[active],k=segment(active),thread=$('#thread')
  const answer=/公式|推导/.test(q)?l[8]+'。'+l[5]:/题|考/.test(q)?l[4]:[l[4]+' '+l[5],l[8]+'。'+l[5],'自测提示：'+l[5]][k]
  s.notes.unshift({i:active,q,answer,at:pos(active)})
@@ -261,7 +342,9 @@ function answer(k){
  s.due=s.due.filter(n=>n!==i)
  if(!correct)s.due.push(i)
  if(correct&&!s.done.includes(i))s.done.push(i)
- save();if(page!==2)render()
+ save()
+ if(page===2)refreshAfterDialog=true
+ else render()
  $('#result').innerHTML=`<strong>${correct?'回答正确！':'再想一想'}</strong><p>${l[5]}</p><p>掌握度 ${prev}% → ${score}% · ${next}</p>
  ${review&&s.due.length?btn('review:'+s.due[0],'继续复习','primary'):btn('nav:3','查看学习记录','primary')}`
 }
@@ -275,13 +358,7 @@ const actions={
  nav:n=>go(n),topic:n=>go(1,topics[n]),
  close:()=>modal.close(),hero:n=>{hero=n;render()},week:()=>{week=1-week;render()},
  filter:n=>{filter=n;render()},learn,search,settings,import:uploader,
- save:i=>{
-  const has=s.saved.includes(i)
-  s.saved=has?s.saved.filter(n=>n!==i):[i,...s.saved]
-  save();if(page!==2)render()
-  modal.querySelectorAll('[data-a="save:'+i+'"]').forEach(el=>el.outerHTML=bookmark(i))
-  if(!modal.open)toast(has?'已取消收藏':'已加入我的收藏')
- },
+ save:toggleBookmark,
  done:i=>{
   s.done=s.done.includes(i)?s.done.filter(n=>n!==i):[...s.done,i]
   save();if(page!==2)render()
@@ -301,7 +378,15 @@ document.addEventListener('click',e=>{
  const [a,n]=el.dataset.a.split(':')
  actions[a](Number(n))
 })
-modal.onclose=()=>{playing=false;cursor=-1;render()}
+modal.onclose=()=>{
+ playing=false
+ if(refreshAfterDialog||page===2&&cursor>=0)render()
+ cursor=-1
+ // The dialog may have removed the saved row that opened it.
+ if(page===4&&!modal.open&&(document.activeElement===document.body||modal.contains(document.activeElement))){
+  $('main .group h3').focus()
+ }
+}
 document.addEventListener('keydown',e=>{
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();search()}
  if(e.key==='Escape')document.body.classList.remove('expanded')
@@ -367,6 +452,7 @@ function memory(q=''){
 }
 actions.source=n=>{
  const {i,at}=s.notes[n]
+ if(page===0||page===2)refreshAfterDialog=true
  s.pos[i]=at
  save()
  learn(i)
@@ -387,6 +473,12 @@ function companion(){
 }
 s.notes??=[]
 refreshQueue()
+if(realReview){
+ refreshRealReview()
+ document.addEventListener('visibilitychange',refreshRealReview)
+ window.addEventListener('pageshow',event=>{if(event.persisted)refreshRealReview()})
+ window.addEventListener('storage',event=>{if(event.key==='knowflow-learner')refreshRealReview()})
+}
 render()
 
 function diagram(i){

@@ -111,10 +111,22 @@ test('HTTP: PDF/video upload, page, captions, seek range, AI and restart', async
       assert.equal(plan.steps[1].start, 30);
     }
     assert.ok((await asJson(await post('/api/ask', { id: pdf.id, page: 2, question: '队列是什么？' }))).answer);
-    assert.equal((await asJson(await post('/api/quiz', { id: video.id, time: 36 }))).questions.length, 3);
+    const quiz = await asJson(await post('/api/quiz', { id: video.id, time: 36, learner: 'peer' }));
+    assert.equal(quiz.questions.length, 3);
+    assert.equal(quiz.questions[0].answer, undefined);
+    assert.equal(quiz.source.time, 36);
+    const submission = { learner: 'peer', sessionId: quiz.sessionId, stage: 'first', answers: [1, 1, 2] };
+    const graded = await asJson(await post('/api/attempts', submission));
+    assert.equal(graded.stage, 'done');
+    assert.equal(graded.recommendation, null);
+    if (!live) assert.deepEqual(graded.attempts[0].correct, [true, true, false]);
+    assert.deepEqual((await asJson(await post('/api/attempts', submission))).attempts, graded.attempts);
     await new Promise(resolve => server.close(resolve));
     base = await boot();
     assert.equal((await asJson(await request('/api/library'))).items.length, 2);
+    const { sessions } = await asJson(await request('/api/practice?learner=peer'));
+    assert.deepEqual(sessions, [graded]);
+    assert.deepEqual((await asJson(await request('/api/practice?learner=me'))).sessions, []);
     await asJson(await request(`/api/media/${video.id}`, { method: 'DELETE' }));
     assert.equal((await request(`/api/media/${video.id}/file`)).status, 404);
   } finally {

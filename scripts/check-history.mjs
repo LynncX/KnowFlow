@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import { withReader } from './browser-fixture.mjs';
+
+await withReader(async ({ base, page, start }) => {
+  const records = [];
+  for (let n = 0; n < 33; n++) records.unshift(await start());
+  const saved = records[31].sessionId;
+  const form = page.locator('#exercise form');
+  const current = id => page.locator('#exercise form[data-session-id="' + id + '"]').waitFor();
+  const rows = page.locator('#sessions button');
+  const afterPage = id => page.locator('#sessions [data-id="' + id + '"]').waitFor();
+  await page.goto(base + '/classic');
+  await current(records[0].sessionId);
+  assert.equal(await rows.count(), 30);
+  const row = await rows.first().elementHandle();
+  await rows.nth(1).click();
+  await current(records[1].sessionId);
+  assert.ok(await row.evaluate(n => n.isConnected));
+  await form.locator('input').first().check();
+  await page.click('#history-next');
+  await afterPage(saved);
+  assert.equal(await rows.count(), 3);
+  assert.equal(await form.locator(':checked').count(), 1);
+  await rows.nth(1).click();
+  await current(saved);
+  await form.locator('input').last().check();
+  await form.locator('button.primary').click();
+  await page.locator('#exercise h3').waitFor();
+  await page.locator('#sessions button[aria-current][data-id="' + saved + '"]').waitFor();
+  assert.equal(await rows.count(), 30);
+  await page.click('#history-next');
+  await afterPage(records[29].sessionId);
+  assert.equal(await rows.count(), 3);
+  assert.equal(await page.locator('#sessions [data-id="' + saved + '"]').count(), 0);
+  await page.click('#history-prev');
+  await afterPage(saved);
+  assert.equal(await rows.count(), 30);
+
+  // A late response must not override the newer selection.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const delayed = '**/api/practice/' + records[4].sessionId + '?*';
+  await page.route(delayed, async route => { const res = await route.fetch(); await held; await route.fulfill({ response: res }); });
+  const pending = page.waitForRequest(delayed);
+  await page.locator('#sessions [data-id="' + records[4].sessionId + '"]').click();
+  await pending;
+  await page.locator('#sessions [data-id="' + records[5].sessionId + '"]').click();
+  await current(records[5].sessionId);
+  const done = page.waitForResponse(delayed);
+  release();
+  await (await done).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await form.getAttribute('data-session-id'), records[5].sessionId);
+
+  // Queue failure cannot undo a successful POST or trigger a second POST.
+  await rows.first().click();
+  let resolveQueue;
+  const slowQueue = new Promise(resolve => { resolveQueue = resolve; });
+  await page.route('**/api/reviews?*', async route => {
+    await slowQueue;
+    await route.continue();
+  }, { times: 1 });
+  const queued = page.waitForRequest('**/api/reviews?*');
+  await page.locator('#next-step .primary').click();
+  await queued;
+  const locked = await form.evaluate(f => Boolean(f.closest('[inert]') || f.querySelector('input').disabled));
+  resolveQueue();
+  assert.equal(locked, false, '等待复习队列时应能作答');
+  await page.locator('#review-state button.primary').waitFor();
+  await page.route('**/api/reviews?*', route => route.abort(), { times: 1 });
+  const submissions = [];
+  page.on('request', r => { if (r.url().endsWith('/api/attempts')) submissions.push(r); });
+  for (let i = 0; i < 3; i++) await form.locator('input[name=q' + i + ']').first().check();
+  await form.locator('button.primary').click();
+  await page.locator('#exercise h3').waitFor();
+  await page.locator('#review-state').getByText(/暂不可用/).waitFor();
+  await page.click('#refresh-reviews');
+  await page.locator('#review-state #mastery.needs_work').waitFor();
+  assert.equal(submissions.length, 1);
+  await page.selectOption('#learner', 'peer');
+  await page.locator('#sessions .hint').waitFor();
+  assert.equal(await rows.count(), 0);
+  assert.equal(await page.locator('#exercise .transcript').count(), 0);
+  console.log('PASS 分页、翻页保留选择、跨页提交、迟到响应、队列失败重试及档案隔离');
+});
