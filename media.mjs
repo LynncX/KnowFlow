@@ -1,69 +1,238 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+// The immutable upload metadata stays small. Only derived evidence and progress
+// live here; OCR resumes from complete TSV files on the next process start.
+import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { createEvidenceSearch, parseOCR, INDEX_VERSION } from './evidence/index.mjs';
+import { fingerprint, frameImage, pageImage, run, transcript, videoSegments } from './media-tools.mjs';
+export { inspect, parseCaptions, frameImage, pageImage, transcript, videoSegments } from './media-tools.mjs';
 
-const exec = promisify(execFile);
-async function run(tool, args) {
-  const { DEEPSEEK_API_KEY: _, ...env } = process.env;
+const indexes = new WeakMap();
+const key = item => item.kind === 'pdf' ? item.pages.length : videoSegments(item.duration).length;
+const clean = text => text.replace(/(?<=\p{Script=Han}) +| +(?=\p{Script=Han})/gu, '').trim();
+const asText = page => clean(page.lines.map(l => l.text).join('\n'));
+const useful = text => text.replace(/[\s\d·.\-]/g,'').length >= 8;
+
+export function indexStatus(item) {
+  const index = indexes.get(item);
+  if (!index) return { state: 'pending', done: 0, total: key(item) };
+  const { state, done, total, error } = index;
+  return { state, done, total, error };
+}
+export function stopIndex(item) {
+  const index = indexes.get(item);
+  if (index) index.stopped = true;
+  indexes.delete(item);
+}
+
+function segmentRows(item) {
+  return videoSegments(item.duration).map(({start,end}) => ({ start, end,
+    sample: Math.min(start + (end-start)*.4, start+25) }));
+}
+export function segments(item) {
+  const index = indexes.get(item);
+  return segmentRows(item).map(({start,end,sample},i) => {
+    const caption = transcript(item.cues, start, end, 3000);
+    const ocr = index?.content.get(i+1);
+    return { start, end, sample, title: item.name, text: caption || (ocr ? asText(ocr) : ''),
+      source: caption ? 'captions' : ocr ? 'frame' : 'timeline' };
+  });
+}
+
+async function recognize(index, image) {
+  return (await run(index.engine, ['stdin', 'stdout', '-l', 'chi_sim+eng', '--psm', index.item.kind === 'video' ? '6' : '3', 'tsv'], image)).toString();
+}
+async function readEvidence(index, page) {
+  const file = join(index.dir, page + '.tsv');
+  try { return parseOCR(await readFile(file, 'utf8'), page); }
+  catch (e) { if (e.code && e.code !== 'ENOENT') throw e; }
+}
+async function extract(index, page) {
+  const { item, file } = index;
+  if (index.content.has(page)) return index.content.get(page);
+  const cached = await readEvidence(index, page);
+  if (cached) return cached;
+  const image = item.kind === 'pdf' ? await pageImage(file, page, 1800)
+    : await frameImage(file, item.stream, index.rows[page-1].sample);
+  const raw = await recognize(index, image);
+  const result = parseOCR(raw, page);
+  if (index.stopped) return result;
+  const path = join(index.dir, page + '.tsv');
+  const tmp = path + '.' + randomUUID();
+  await writeFile(tmp, raw, { mode: 0o600 });
+  await rename(tmp, path);
+  return result;
+}
+
+function ensurePage(index, page) {
+  if (index.pending.has(page)) return index.pending.get(page);
+  const task = extract(index, page).then(result => {
+    if (!index.content.has(page)) index.done++;
+    index.content.set(page, result);
+    return result;
+  }).finally(() => index.pending.delete(page));
+  index.pending.set(page, task);
+  return task;
+}
+
+// Share a bounded number of OCR jobs between all imported lessons, rather
+// than launching one ffmpeg/tesseract process per lecture or PDF page.
+const queue = [];
+let active = 0;
+function drain() {
+  while (active < 4 && queue.length) {
+    const index = queue.shift();
+    if (index.stopped || !index.todo.length) continue;
+    const page = index.todo.shift();
+    if (index.todo.length) queue.push(index);
+    active++;
+    index.active++;
+    ensurePage(index, page).catch(error => {
+      index.error = error.message;
+      if (++index.failures >= 3 && !index.succeeded) index.todo.length = 0;
+    }).then(() => {
+      if (index.content.has(page)) index.succeeded++;
+      index.active--;
+      active--;
+      if (!index.active && !index.todo.length) index.state = index.done === index.total ? 'ready' : index.done ? 'partial' : 'error';
+      drain();
+    });
+  }
+}
+async function prepare(index) {
+  const { item, file } = index;
+  const root = dirname(dirname(file));
+  const local = join(root, 'tesseract');
+  index.engine = process.env.TESSERACT || (await access(local).then(() => local, () => 'tesseract'));
+  const pdf = item.kind === 'pdf';
+  if (!pdf) index.rows = segmentRows(item);
+  if ((!pdf && item.cues.length) || (pdf && item.pages.every(useful))) {
+    index.done = index.total;
+    index.state = 'ready';
+    return;
+  }
+  const sha = pdf && (/^[a-f0-9]{64}$/.test(item.sha256) ? item.sha256 : await fingerprint(file));
+  index.dir = pdf ? join(root,'ocr',sha) : join(dirname(file),'frames-v2');
+  await mkdir(index.dir, {recursive:true,mode:0o700});
+  if (pdf) await writeFile(join(index.dir,'source.sha256'), sha+'\n', {flag:'wx',mode:0o600})
+    .catch(e => { if (e.code !== 'EEXIST') throw e; });
+  for (let page = 1; page <= index.total && !index.stopped; page++) {
+    if (pdf && useful(item.pages[page-1])) { index.done++; continue; }
+    const cached = await readEvidence(index, page);
+    if (cached) {
+      index.content.set(page, cached);
+      index.done++;
+    } else index.todo.push(page);
+  }
+  if (!index.todo.length) { index.state = 'ready'; return; }
+  // Cover the entire book before filling in the gaps.
+  if (pdf) {
+    const starts = new Set(item.outline?.map(entry => entry.page));
+    index.todo.sort((a,b) => Number(starts.has(b))-Number(starts.has(a)) || a%8-b%8);
+  }
+  queue.push(index);
+  drain();
+}
+
+export function startIndex(item, file) {
+  if (indexes.has(item)) return indexes.get(item).init;
+  const index = { item, file, total: key(item), done: 0, content: new Map(), pending: new Map(),
+    state:'indexing', failures:0, succeeded:0, active:0, todo:[] };
+  indexes.set(item,index);
+  index.init = prepare(index).catch(error => { index.state = 'error'; index.error = error.message; });
+  return index.init;
+}
+export async function pageText(item,file,page) {
+  const native = item.pages[page-1];
+  if (native === undefined) return '';
+  if (useful(native)) return native;
+  await startIndex(item,file);
+  const index = indexes.get(item);
+  try { return asText(await ensurePage(index,page)) || native; }
+  catch { return native; }
+}
+export async function frameText(item,file,time) {
+  await startIndex(item,file);
   try {
-    return (await exec(tool, args, { env: { ...env, LC_ALL: 'C' }, encoding: 'buffer',
-      timeout: 60_000, maxBuffer: 12 * 1024 * 1024 })).stdout;
-  } catch (e) {
-    if (e.code === 'ENOENT') throw new Error(`缺少本地命令：${tool}`);
-    throw new Error(`${tool} 无法处理这份资料（文件损坏、受密码保护或处理超时）。`);
-  }
+    const image = await frameImage(file,item.stream,time);
+    return asText(parseOCR(await recognize(indexes.get(item),image),1));
+  } catch { return ''; }
 }
 
-export function parseCaptions(raw) {
-  const cues = [];
-  const timestamp = x => x.replace(',', '.').split(':').reduce((n, v) => n * 60 + Number(v), 0);
-  for (const block of raw.replace(/^\uFEFF/, '').replace(/\r/g, '').split(/\n[ \t]*\n/)) {
-    if (/^(NOTE|STYLE|REGION)\b/.test(block)) continue;
-    const lines = block.split('\n');
-    const i = lines.findIndex(line => line.includes('-->'));
-    if (i < 0) continue;
-    const match = lines[i].match(/^\s*((?:\d+:)?\d{2}:\d{2}[.,]\d{3})\s+-->\s+((?:\d+:)?\d{2}:\d{2}[.,]\d{3})(?:\s|$)/);
-    if (!match) continue;
-    const start = timestamp(match[1]), end = timestamp(match[2]);
-    const text = lines.slice(i + 1).join(' ').replace(/<[^>]*>/g, '').trim();
-    if (end > start && text) cues.push({ start, end, text });
+// Native text, subtitle windows and bookmark titles can share the same CJK
+// matching model as OCR, but have no real spatial boxes. Strip those on output.
+function textPage(page, text) {
+  const rows = text.split(/\r?\n/).flatMap(line => line.match(/.{1,96}/gu) ?? []);
+  return { page, width:1, height:1, lines:rows.map(text => ({ text, bbox:[0,0,1,1] })) };
+}
+function buildSearch(index, rows) {
+  const {item,content} = index;
+  const pages = [];
+  if (rows) {
+    rows.forEach(({text},i) => { if (text) pages.push(textPage(i+1,text)); });
+  } else {
+    item.pages.forEach((text,i) => {
+      const page = i+1;
+      if (content.get(page)?.lines.length) pages.push(content.get(page));
+      else if (text) pages.push(textPage(page,text));
+    });
   }
-  return cues.sort((a, b) => a.start - b.start);
+  return createEvidenceSearch({ version: INDEX_VERSION, pages });
 }
 
-export async function inspect(file, ext) {
-  if (ext === '.pdf') {
-    const info = (await run('pdfinfo', [file])).toString();
-    const count = Number(info.match(/^Pages:\s+(\d+)/m)?.[1]);
-    if (!count || count > 250) throw new Error('每份 PDF 须在 1–250 页之间。');
-    const pages = (await run('pdftotext', ['-enc', 'UTF-8', '-layout', file, '-'])).toString().split('\f');
-    return { kind: 'pdf', pages: Array.from({ length: count }, (_, i) => (pages[i] ?? '').trim().slice(0, 16000)) };
-  }
-  const info = JSON.parse(await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file', '-show_streams', '-show_format', '-of', 'json', file]));
-  const video = info.streams.find(x => x.codec_type === 'video' && !x.disposition?.attached_pic);
-  const duration = Number(info.format?.duration ?? video?.duration);
-  const sample = ext === '.mp4' ? ['h264'] : ['vp8', 'vp9', 'av1'];
-  const formats = info.format?.format_name?.split(',') ?? [];
-  if (!sample.includes(video?.codec_name) || !formats.includes(ext.slice(1)) ||
-      !Number.isFinite(duration) || duration <= 0) {
-    throw new Error('需要浏览器可播放且可定位的 MP4（H.264）或 WebM（VP8/VP9/AV1）。');
-  }
-  return { kind: 'video', duration, stream: video.index, cues: [] };
+function spread(rows, limit) {
+  if (rows.length <= limit) return rows;
+  return Array.from({length:limit}, (_,i) => rows[Math.floor(i*rows.length/limit)]);
 }
 
-export async function pageImage(file, page, size = 1400) {
-  return run('pdftoppm', ['-f', String(page), '-l', String(page), '-scale-to', String(size), '-jpeg', file]);
-}
-export async function frameImage(file, stream, time) {
-  return run('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', '-ss', String(time), '-i', file,
-    '-map', `0:${stream}`, '-frames:v', '1', '-vf', "scale='min(960,iw)':-2", '-f', 'image2pipe', '-c:v', 'mjpeg', '-threads', '1', '-']);
-}
-
-export function videoSegments(duration) {
-  const stride = Math.max(1, Math.ceil(duration / 12), 30);
-  return Array.from({ length: Math.ceil(duration / stride) }, (_, i) =>
-    ({ start: i * stride, end: Math.min(duration, (i + 1) * stride) }));
-}
-export function transcript(cues, start, end, limit) {
-  return cues.filter(c => c.start < end && c.end > start)
-    .map(c => `[${c.start.toFixed(1)} 秒] ${c.text}`).join('\n').slice(0, limit);
+export async function searchMedia(item, file, query, limit=8) {
+  await startIndex(item,file);
+  const index = indexes.get(item);
+  if (!index) return [];
+  const pdf = item.kind === 'pdf';
+  const rows = pdf ? null : segments(item);
+  const outline = item.outline ?? [];
+  const section = page => outline.findLast(entry => entry.page <= page)?.title ?? '';
+  const result = new Map();
+  const add = entry => {
+    const key = pdf ? entry.page : entry.start;
+    if (!result.has(key) || result.get(key).score < entry.score) result.set(key,entry);
+  };
+  const pageEntry = (page, title=section(page)) => {
+    const ocr = index.content.get(page);
+    return { page,title,text: (ocr ? asText(ocr) : item.pages[page-1]).slice(0,850),score:0 };
+  };
+  if (query?.trim()) {
+    const q = query.trim().slice(0,500);
+    if (!index.search || index.searchCount !== index.done) {
+      index.search = buildSearch(index,rows);
+      index.searchCount = index.done;
+    }
+    const count = Math.min(limit,50);
+    for (const hit of index.search(q,{limit:count})) {
+      const { page, text, score } = hit;
+      if (pdf) {
+        const geometry = index.content.get(page)?.lines.length ? { bbox:hit.bbox,ocrConfidence:hit.ocrConfidence } : {};
+        add({page,title:section(page),text:clean(text),score,...geometry});
+      } else add({...rows[page-1],score});
+    }
+    if (outline.length) {
+      index.toc ??= createEvidenceSearch({version:INDEX_VERSION,pages:outline.map(({title},i) => textPage(i+1,title))});
+      for (const hit of index.toc(q,{limit:count})) {
+        const {page,title} = outline[hit.page-1];
+        add({...pageEntry(page,title),score:hit.score});
+      }
+    }
+  }
+  if (!result.size) {
+    if (rows) {
+      for (const row of spread(rows,limit)) add({...row,score:0});
+    } else if (outline.length) {
+      const parts = outline.filter(e => e.level===1 && !/^(封面|书名|目录|版权|前言|扉页)$/.test(e.title));
+      for (const {page,title} of spread(parts.length ? parts : outline,limit)) add(pageEntry(page,title));
+    } else {
+      for (const page of spread(item.pages.map((_,i) => i+1),limit)) add(pageEntry(page));
+    }
+  }
+  return [...result.values()].sort((a,b)=>b.score-a.score).slice(0,limit);
 }

@@ -11,6 +11,21 @@
 <header><h1>知序 · KnowFlow</h1><p>从你的资料中找到下一段值得学的内容。</p></header>
 <main>
 <p id="status" role="status" aria-live="polite">加载中…</p>
+<details id="model-settings">
+<summary>模型设置 · <span id="model-label">服务端默认</span></summary>
+<label>连接方式
+<select id="protocol">
+<option value="">服务端默认</option>
+<option value="openai">OpenAI 兼容 · Chat Completions</option>
+<option value="anthropic">Anthropic 兼容 · Messages</option>
+</select></label>
+<div id="custom-model" hidden>
+<label>Base URL <input type="url" id="endpoint" autocomplete="off" placeholder="https://api.openai.com/v1"></label>
+<label>模型 ID <input id="model" autocomplete="off" placeholder="填写服务商提供的模型名称"></label>
+<label>API Key <input id="api-key" type="password" autocomplete="off" placeholder="无需认证的本地服务可留空"></label>
+<p class="hint">请填写含版本的地址前缀，系统自动补全接口路径。仅本页有效，刷新即清除。密钥和资料由本地服务转发，请核对地址。</p>
+</div>
+</details>
 <section>
 <h2>导入资料</h2>
 <form id="upload"><label>PDF 或视频 <input id="file" type="file" accept=".pdf,.mp4,.webm" required></label><button>导入</button></form>
@@ -24,7 +39,7 @@
 <label>已有基础 <textarea id="level" maxlength="700" rows="2" placeholder="例如：会 Python，但不了解数据结构"></textarea></label>
 <label>可用时间 <input id="budget" maxlength="100" placeholder="例如：今天 45 分钟"></label>
 <label>我想学 <textarea id="goal" required maxlength="1500" rows="2" placeholder="例如：理解堆的性质并能手写堆排序"></textarea></label>
-<p class="hint">勾选上方资料后生成路径。使用 AI 时，填写的背景与目标、相关资料文本或图片会发送给 DeepSeek；请勿上传敏感资料。</p>
+<p class="hint">勾选上方资料后生成路径。使用 AI 时，填写的背景与目标、相关资料文本或图片会发送给所选模型服务；请勿上传敏感资料。</p>
 <button id="generate" data-ai>生成推荐路径</button>
 </form>
 <details open><summary>推荐路径</summary><p id="plan-note"></p><ol id="steps"></ol></details>

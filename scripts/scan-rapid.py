@@ -14,12 +14,33 @@ import time
 from pathlib import Path
 
 
+def v6_options(det, rec, scratch):
+    # Model directories are explicitly supplied; nothing is downloaded.
+    import yaml
+
+    det_model, rec_model = det / "inference.onnx", rec / "inference.onnx"
+    for model in (det_model, rec_model):
+        if not model.is_file():
+            raise FileNotFoundError(model)
+    chars = yaml.safe_load((rec / "inference.yml").read_text(encoding="utf-8"))["PostProcess"]["character_dict"]
+    keys = Path(scratch) / "v6.keys"
+    keys.write_text("\n".join(chars) + "\n", encoding="utf-8")
+    return dict(det_model_path=str(det_model), rec_model_path=str(rec_model),
+                rec_keys_path=str(keys), det_mean=[0.485, 0.456, 0.406],
+                det_std=[0.229, 0.224, 0.225], det_thresh=0.2,
+                det_box_thresh=0.45, det_unclip_ratio=1.4)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("pdf", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("pages", help="Comma-separated 1-based PDF pages or ranges")
+    parser.add_argument("--v6-det", type=Path, help="Existing PP-OCRv6 medium detection model directory")
+    parser.add_argument("--v6-rec", type=Path, help="Existing PP-OCRv6 medium recognition model directory")
     args = parser.parse_args()
+    if bool(args.v6_det) != bool(args.v6_rec):
+        parser.error("Provide both --v6-det and --v6-rec, or neither for bundled v4")
     pdf = args.pdf.resolve()
     info = subprocess.check_output(["pdfinfo", str(pdf)], text=True)
     count = int(re.search(r"(?m)^Pages:\s+(\d+)", info)[1])
@@ -44,8 +65,10 @@ def main():
     if manifest.exists() and manifest.read_text().strip() != fingerprint:
         parser.error("Output directory belongs to a different PDF")
     manifest.write_text(fingerprint + "\n")
-    engine = RapidOCR(intra_op_num_threads=4, inter_op_num_threads=1)
+    cv2.setNumThreads(1)
     with tempfile.TemporaryDirectory(prefix="knowflow-rapid-") as scratch:
+        options = v6_options(args.v6_det, args.v6_rec, scratch) if args.v6_det else {}
+        engine = RapidOCR(intra_op_num_threads=4, inter_op_num_threads=1, **options)
         prefix = str(Path(scratch) / "page")
         for page in sorted(pages):
             subprocess.run(["pdftoppm", "-f", str(page), "-l", str(page),

@@ -15,3 +15,4 @@ details { margin-top: .75rem; }
 #viewer img, #viewer video { display: block; max-width: 100%; max-height: 70vh; margin: .6rem auto; background: #e5e9e8; }
 #answer, #questions { white-space: pre-wrap; overflow-wrap: anywhere; }
 fieldset { margin-top: .75rem; }
+select { font: inherit; padding: .4rem; max-width: 100%; }

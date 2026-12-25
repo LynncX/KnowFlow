@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>知序 KnowFlow · 学习空间</title>
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="demo.css">
+<link rel="stylesheet" href="learn.css">
+<script defer src="learn.js"></script>
+<body>
+<aside></aside>
+<main>
+  <header></header>
+  <div id="status" role="status"></div>
+  <div id="page"></div>
+</main>
+<dialog id="viewer"></dialog>
+<dialog id="settings">
+  <div class="flex spread"><h3>模型连接</h3><button data-a="close">关闭</button></div>
+  <p>仅在请求 AI 时，将学习目标、相关资料与学习上下文发送给所选服务。自定义密钥只在本页有效。</p>
+  <label>连接方式<select id="connection"></select></label>
+  <div id="custom" hidden>
+    <label>Base URL<input id="endpoint" type="url" autocomplete="off"></label>
+    <label>模型 ID<input id="model" autocomplete="off"></label>
+    <label>API Key（本地服务可留空）<input id="key" type="password" autocomplete="off"></label>
+  </div>
+  <label><input type="checkbox" id="useHistory"> 结合近期问答和错题</label>
+  <label><input type="checkbox" id="textOnly"> 仅使用文字（不发送页面和视频帧）</label>
+  <p>仅文字模式依赖已识别的正文或字幕。看图或询问画面时请关闭并选择支持图片的模型。</p>
+  <button data-a="close" class="primary">完成</button>
+</dialog>
+<dialog id="picker">
+  <div class="flex spread"><h3>导入学习资料</h3><button data-a="close">关闭</button></div>
+  <p>可以多选一整组课程视频，同时选中同名的 SRT / VTT 字幕会自动配对。每个文件单独建立索引。</p>
+  <label>系列名称（可选）<input id="series" placeholder="如：最优化方法" maxlength="100"></label>
+  <label class="drop">点击选择或拖入资料<strong>PDF · MP4 · WebM · M4V · MOV</strong>
+    <input type="file" id="files" multiple accept=".pdf,.mp4,.webm,.m4v,.mov,.vtt,.srt">
+  </label>
+  <label class="folderPick">或选择整个文件夹<input type="file" webkitdirectory multiple id="folder"></label>
+  <p>单文件上限 4 GiB。导入至本机，请保持本页打开。视频有字幕时更容易定位具体讲解。</p>
+</dialog>
+</body>
+</html>

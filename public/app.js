@@ -35,9 +35,29 @@ function status(message, error = false) {
   $('status').textContent = message;
   $('status').classList.toggle('error', error);
 }
+function provider() {
+  const protocol = $('protocol').value;
+  if (!protocol) return undefined;
+  if (protocol.startsWith('preset:')) return { preset: protocol.slice(7) };
+  return { protocol, baseUrl: $('endpoint').value.trim(), model: $('model').value.trim(), apiKey: $('api-key').value.trim() };
+}
+function updateModel() {
+  const custom = provider();
+  $('custom-model').hidden = !custom?.protocol;
+  $('endpoint').placeholder = custom?.protocol === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1';
+  $('model-label').textContent = custom ? custom.preset || custom.model || '待填写' : aiEnabled ? '服务端默认' : '未配置';
+  $('generate').title = aiEnabled || custom ? '' : '请先配置模型';
+  syncButtons();
+}
+$('protocol').onchange = () => {
+  $('endpoint').value = $('api-key').value = $('model').value = '';
+  updateModel();
+};
+$('endpoint').oninput = () => { $('api-key').value = ''; };
+$('model').oninput = updateModel;
 function syncButtons() {
-  for (const control of document.querySelectorAll('button, input, textarea')) {
-    control.disabled = busy || (control.hasAttribute('data-ai') && !aiEnabled);
+  for (const control of document.querySelectorAll('button, input, textarea, select')) {
+    control.disabled = busy || (control.hasAttribute('data-ai') && !aiEnabled && !provider());
   }
   const pdf = active?.item.kind === 'pdf';
   $('prev').disabled = busy || !pdf || active.page === 1;
@@ -204,7 +224,7 @@ $('upload').onsubmit = event => {
 $('plan-form').onsubmit = event => {
   event.preventDefault();
   void task('AI 正在分析资料并生成路径。视频和扫描件可能较慢…', async () => {
-    plan = await post('/api/plan', { ids: [...selected], profile: profile(), goal: $('goal').value });
+    plan = await post('/api/plan', { provider: provider(), ids: [...selected], profile: profile(), goal: $('goal').value });
     persist();
     renderPlan();
   }, '已更新推荐路径，请查看下方结果。');
@@ -214,7 +234,7 @@ function context() {
   if (player && (player.readyState < 1 || player.seeking)) throw new Error('视频尚未完成定位，请稍后重试。');
   player?.pause();
   const time = player?.currentTime;
-  return { id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
+  return { provider: provider(), id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
     at: active.item.kind === 'pdf' ? `第 ${active.page} 页` : clock(time) };
 }
 $('ask-form').onsubmit = event => {
@@ -263,13 +283,18 @@ $('quiz').onclick = () => void task('AI 正在出题…', async () => {
   renderQuiz(await post('/api/quiz', input), input.at);
 }, '已更新检测题区域。');
 void task('正在加载资料库…', async () => {
-  ({ items, aiEnabled } = await request('/api/library'));
+  const library = await request('/api/library');
+  ({ items, aiEnabled } = library);
+  for (const { name, model } of library.presets) {
+    $('protocol').add(new Option(name + ' · ' + model, 'preset:' + name));
+  }
   const has = id => items.some(i => i.id === id);
   selected = new Set(Array.isArray(saved.selected) ? saved.selected.filter(has) : items.map(i => i.id));
   if (Array.isArray(saved.plan?.steps)) plan = { ...saved.plan, steps: saved.plan.steps.filter(s => s && has(s.id)) };
   renderLibrary();
   renderPlan();
-  $('generate').title = aiEnabled ? '' : '请在服务端配置密钥后重启';
+  $('model-settings').open = !aiEnabled;
+  updateModel();
 }, '资料库已加载。').then(() => {
-  if (!aiEnabled && !$('status').classList.contains('error')) status('未配置 API Key：可导入和预览，AI 功能暂不可用。');
+  if (!aiEnabled && !$('status').classList.contains('error')) status('可直接导入和预览；使用 AI 前请选择模型连接方式。');
 });
