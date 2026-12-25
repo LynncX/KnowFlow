@@ -1,0 +1,90 @@
+:root{--muted:#6c748e}
+[hidden]{display:none!important}
+button:disabled,.busy :is([data-a=quiz],[data-a=generate],[data-a=import],form .primary){opacity:.45;pointer-events:none}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+a{text-decoration:none;color:var(--blue)}
+.foot a{display:block;margin:14px 16px;color:var(--muted);font-size:13px}
+#connectionName{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rail{grid-template-columns:minmax(0,1fr)}
+.heroText{height:100%;display:flex;flex-direction:column;align-items:flex-start}
+.hero h2{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.hero .white{margin-top:auto}
+.wrap{flex-wrap:wrap}
+.layout>.rail+ .rail{position:sticky;top:20px}
+.planner h3{color:var(--blue)}
+.planner label,#settings label,#picker label{display:block;margin:18px 0}
+#picker .drop{display:grid}
+.folderPick input{margin-top:10px}
+textarea{display:block;resize:vertical;min-height:74px;max-height:220px;width:100%;padding:12px 14px;border-radius:10px;border:1px solid #e4e5f2;background:#fafaff;font:inherit;color:inherit;margin:7px 0}
+#settings select{margin-top:8px}
+input[type=checkbox],input[type=radio]{width:17px;height:17px;margin:0 6px 0 0;accent-color:var(--blue);flex:none;cursor:pointer;vertical-align:middle}
+.filters,#find,.pageTools{display:flex;align-items:center;gap:10px;margin:18px 0 4px}
+.filters select{width:36%}
+.material .cover{width:84px;height:64px}
+.material progress{height:6px;width:65px;color:var(--blue);background:#eeeefd}
+.material .desc{overflow:hidden}
+.blank{padding:32px 10px;text-align:center;color:var(--muted)}
+.blank p{margin-top:12px}
+.summary{margin:14px 0;overflow-wrap:anywhere;white-space:pre-wrap}
+.stepNum{font:600 18px Arial;color:var(--blue);align-self:flex-start;margin:2px 8px 0 0}
+.stepBody{flex:1;overflow-wrap:anywhere}
+.stepBody p{margin:6px 0;color:#59617d}
+.stepBody button{margin-top:9px}
+article h3{margin:10px 0}
+article button{margin:8px 8px 8px 0}
+#status:not(:empty),#notice:not(:empty){margin-bottom:16px;padding:12px 16px;border-radius:12px;color:#4442bd;background:#e7e8ff;overflow-wrap:anywhere}
+#status.error,#notice.error,.wrong{background:#ffeded;color:#9b3241}
+.error{color:#ac3345}
+#viewer{width:min(1560px,97vw);max-height:97dvh}
+#viewer .heading p{margin:5px 0}
+.reader{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(330px,1fr);gap:18px}
+.pageTools{margin:0 0 12px;flex-wrap:wrap}
+.pageTools button{padding:0 10px;height:36px}
+#number{width:76px;padding:7px}
+#sheet{height:calc(90dvh - 172px);overflow:auto;background:#eef0f8;border-radius:10px}
+#scan{width:100%;display:block}
+.zoom #scan{width:160%}
+video{width:100%;max-height:64dvh;background:#101231;border-radius:14px}
+#clip{font-size:13px;color:var(--muted);margin:12px 0}
+.hint{margin-top:10px;overflow-wrap:anywhere}
+.hint p{margin:5px 0}
+.companion{padding:14px;background:#f5f6fd;border-radius:15px;display:flex;flex-direction:column;height:calc(90dvh - 115px);min-height:350px}
+.tabs button{flex:1;white-space:nowrap;padding:8px 4px}
+#content{flex:1;min-height:0;overflow:auto;margin-top:10px;overflow-wrap:anywhere}
+#content:has(#conversation){display:flex;flex-direction:column}
+#conversation{overflow:auto;flex:1}
+#query{background:white}
+.prose{white-space:pre-wrap;line-height:1.8;overflow-wrap:anywhere}
+#find{margin:0 0 12px}
+#find button{flex:none}
+#hits .source{border-radius:0;border-bottom:1px solid #dddeea}
+fieldset{min-width:0;border:none;padding:12px 0;margin:10px 0}
+legend{font-weight:600}
+#quizForm label{background:white;padding:10px;border-radius:10px;cursor:pointer;margin:6px 0}
+#quizForm .wrong{background:#ffeded}
+#quizForm .good{background:#def9f4}
+details{margin:10px 0}
+summary{cursor:pointer;color:var(--blue)}
+@media(max-width:900px){
+ .reader,.layout{grid-template-columns:minmax(0,1fr)}
+ .layout>.rail+ .rail{position:static}
+ #sheet{height:52dvh}
+ .companion{height:60dvh}
+}
+@media(max-width:600px){
+ .material .cover{display:none}
+ .pageTools{gap:5px}
+ .pageTools button{padding:0 6px}
+ #number{width:60px}
+ #viewer{padding:12px}
+ .panel{padding:16px}
+ .filters select{width:40%}
+ header{margin-bottom:16px}
+}
+
+/* Keep search visible beside the submit button even in narrow reader panes. */
+#find input {flex:1;min-width:0;width:auto}
+#find button {width:auto;flex:none}
+#hits .source {display:flex;width:100%;text-align:left;padding:12px 8px;height:auto}
+#hits .source > span {min-width:0;width:100%;white-space:normal}
+#hits .snippet {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:5px;color:#566078;line-height:1.6;font-size:13px;font-weight:400}

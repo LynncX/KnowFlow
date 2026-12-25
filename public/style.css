@@ -31,7 +31,8 @@ button.primary { padding: 9px 17px; color: white; background: var(--blue); borde
 button.primary:hover:not(:disabled) { color: white; background: #3e39c6; }
 button.link, a { color: var(--blue); border: none; font-size: 14px; }
 button.link { padding: 5px 8px; }
-select { margin-left: 6px; color: var(--ink); }
+select { margin-left: 6px; max-width: 100%; color: var(--ink); }
+#protocol { display: block; margin: 4px 0 0; }
 input[type=radio], input[type=checkbox] { accent-color: var(--blue); margin: 0 5px 0 0; vertical-align: middle; }
 input[type=file] { min-width: 0; flex: 1; color: var(--muted); font-size: 14px; }
 input::file-selector-button { color: var(--ink); margin-right: 12px; }

@@ -37,10 +37,34 @@ function status(message, error = false) {
   $('status').textContent = message;
   $('status').classList.toggle('error', error);
 }
+function provider() {
+  const protocol = $('protocol').value;
+  if (!protocol) return undefined;
+  if (protocol.startsWith('preset:')) return { preset: protocol.slice(7) };
+  return { protocol, baseUrl: $('endpoint').value.trim(), model: $('model').value.trim(), apiKey: $('api-key').value.trim() };
+}
+function updateModel() {
+  const custom = provider();
+  $('custom-model').hidden = !custom?.protocol;
+  $('endpoint').placeholder = custom?.protocol === 'anthropic' ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1';
+  $('model-label').textContent = custom ? custom.preset || custom.model || '待填写' : aiEnabled ? '服务端默认' : '未配置';
+  const ready = custom ? custom.preset || (custom.model && custom.baseUrl && $('endpoint').validity.valid) : aiEnabled;
+  for (const control of document.querySelectorAll('[data-ai]')) {
+    control.disabled = Boolean(busy) || !ready;
+    control.title = ready ? '' : '请在模型设置中选择预设或填写服务地址和模型 ID';
+  }
+}
+$('protocol').onchange = () => {
+  $('endpoint').value = $('api-key').value = $('model').value = '';
+  updateModel();
+};
+$('endpoint').oninput = () => { $('api-key').value = ''; updateModel(); };
+$('model').oninput = updateModel;
 function syncButtons() {
   for (const control of document.querySelectorAll('button, input, textarea, select')) {
-    control.disabled = Boolean(busy) || (control.hasAttribute('data-ai') && !aiEnabled);
+    control.disabled = Boolean(busy);
   }
+  updateModel();
   syncReader();
 }
 function syncReader() {
@@ -64,7 +88,7 @@ async function task(message, work, done, scope = 'all') {
     // Keep the viewer and profile fields usable while one answer is being saved.
     for (const id of ['exercise', 'history', 'reviews', 'materials']) $(id).inert = Boolean(busy);
     $('learner').disabled = Boolean(busy);
-    for (const b of document.querySelectorAll('[data-ai]')) b.disabled = Boolean(busy) || !aiEnabled;
+    updateModel();
   };
   sync();
   status(message);
@@ -256,7 +280,7 @@ $('sample').onclick = () => void task('正在导入示例课件…', () => impor
 $('plan-form').onsubmit = event => {
   event.preventDefault();
   void task('AI 正在分析资料并生成路径。视频和扫描件可能较慢…', async () => {
-    plan = await post('/api/plan', { ids: [...selected], profile: profile(), goal: $('goal').value });
+    plan = await post('/api/plan', { provider: provider(), ids: [...selected], profile: profile(), goal: $('goal').value });
     persist();
     renderPlan();
   }, '已更新推荐路径，请查看下方结果。');
@@ -266,7 +290,7 @@ function context() {
   if (player && (player.readyState < 1 || player.seeking)) throw new Error('视频尚未完成定位，请稍后重试。');
   player?.pause();
   const time = player?.currentTime;
-  return { id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
+  return { provider: provider(), id: active.item.id, page: active.page, time, profile: profile(), goal: $('goal').value,
     at: active.item.kind === 'pdf' ? `第 ${active.page} 页` : clock(time) };
 }
 $('ask-form').onsubmit = event => {
@@ -279,19 +303,23 @@ $('ask-form').onsubmit = event => {
 };
 $('quiz').onclick = () => void task('AI 正在出题…', async () => {
   const result = await post('/api/quiz', { ...context(), learner: practice.learner() });
-  if (result.insufficient) $('questions').textContent = result.insufficient;
-  else await practice.accept(result);
+  $('questions').textContent = result.insufficient || '';
+  if (!result.insufficient) await practice.accept(result);
 }, '检测题已更新。');
 void task('正在加载资料库…', async () => {
-  ({ items, aiEnabled } = await request('/api/library'));
+  const library = await request('/api/library');
+  ({ items, aiEnabled } = library);
+  for (const { name, model } of library.presets ?? []) {
+    $('protocol').add(new Option(name + ' · ' + model, 'preset:' + name));
+  }
   const has = id => items.some(i => i.id === id);
   selected = new Set(Array.isArray(saved.selected) ? saved.selected.filter(has) : items.map(i => i.id));
   if (Array.isArray(saved.plan?.steps)) plan = { ...saved.plan, steps: saved.plan.steps.filter(s => s && has(s.id)) };
   renderLibrary();
   renderPlan();
   $('goals').open = aiEnabled || Boolean(plan.steps.length);
+  $('model-settings').open = !aiEnabled;
   await practice.load();
-  $('generate').title = aiEnabled ? '' : '请在服务端配置密钥后重启';
 }, '资料库已加载。').then(() => {
-  if (!aiEnabled && !$('status').classList.contains('error')) status('离线模式 · 可导入课件、完成排序练习并回看原页。在线 AI 暂未启用。');
+  if (!aiEnabled && !$('status').classList.contains('error')) status('离线可导入课件、完成排序练习并回看原页。使用 AI 前请在模型设置中选择连接方式。');
 });

@@ -18,7 +18,7 @@ try {
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   page.setDefaultTimeout(5000);
-  await page.goto('http://127.0.0.1:' + server.address().port);
+  await page.goto('http://127.0.0.1:' + server.address().port + '/demo');
   await page.waitForSelector('.real-review strong');
   const favorite = (where, id = 0) => page.locator(where + ' [data-a="save:' + id + '"]');
   const active = () => page.evaluate(() => document.activeElement.dataset.a || document.activeElement.tagName);

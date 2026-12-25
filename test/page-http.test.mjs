@@ -18,12 +18,16 @@ test('HTTP: PDF 预览和问答复用原页，规划独立缩图，同名资料�
     if (server?.listening) await new Promise(resolve => server.close(resolve));
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
+  // A scan with a completed but blank OCR result still needs an image for planning.
+  const sha256 = 'a'.repeat(64), ocr = join(directory, 'ocr', sha256);
+  await mkdir(ocr, { recursive: true });
+  await writeFile(join(ocr, '1.tsv'), 'header\n1\t1\t0\t0\t0\t0\t0\t0\t100\t100\t-1\t');
   for (const key of [id, other]) {
     const dir = join(directory, key);
     await mkdir(dir);
     await copyFile(new URL('../public/selection-sort.pdf', import.meta.url), join(dir, 'source.pdf'));
     await writeFile(join(dir, 'meta.json'), JSON.stringify({
-      id: key, name: '同名课件.pdf', ext: '.pdf', kind: 'pdf', pages: ['', '有文字']
+      id: key, name: '同名课件.pdf', ext: '.pdf', kind: 'pdf', sha256, pages: ['', '这里是正常的第二页文字']
     }));
   }
   server = await makeServer({
