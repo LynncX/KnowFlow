@@ -27,6 +27,78 @@ export async function overlayPageText(container, item, page, stillCurrent) {
   container.append(layer);
 }
 
+// MinerU 增强层：公式/插图/表格成为可点击对象。无增强数据的资料不发请求
+// （客户端依据 library summary 的 enhanced 标记跳过）。
+const KIND_LABELS = { equation: '公式', chart: '插图', table: '表格' };
+
+export async function overlayPageObjects(container, item, page, stillCurrent) {
+  const data = await fetch('/api/media/' + item.id + '/objects?n=' + page).then(r => {
+    if (!r.ok) throw new Error('增强层加载失败 ' + r.status);
+    return r.json();
+  });
+  if (!stillCurrent() || !data?.blocks?.length) return;
+  const layer = document.createElement('div');
+  layer.className = 'page-objects';
+  const card = document.createElement('div');
+  card.className = 'object-card';
+  card.hidden = true;
+  const show = block => {
+    const [x1, , x2, y2] = block.bbox;
+    const title = document.createElement('strong');
+    title.textContent = KIND_LABELS[block.kind] ?? block.kind;
+    card.replaceChildren(title, button('×', () => { card.hidden = true; }));
+    if (block.latex) {
+      const code = document.createElement('code');
+      code.className = 'latex';
+      code.textContent = block.latex;
+      card.append(code);
+    }
+    if (block.image) {
+      const image = document.createElement('img');
+      image.alt = title.textContent;
+      image.src = '/api/media/' + item.id + '/mineru/' + encodeURIComponent(block.image);
+      card.append(image);
+    }
+    card.style.left = Math.min(x1 * 100, 60) + '%';
+    card.style.top = (y2 * 100 + 1.5) + '%';
+    card.style.maxWidth = Math.max(20, Math.round((x2 - x1) * 140)) + '%';
+    card.hidden = false;
+  };
+  for (const block of data.blocks) {
+    const [x1, y1, x2, y2] = block.bbox;
+    const spot = document.createElement('button');
+    spot.type = 'button';
+    spot.className = 'object-spot ' + block.kind;
+    spot.title = KIND_LABELS[block.kind] ?? block.kind;
+    spot.style.left = (x1 * 100).toFixed(3) + '%';
+    spot.style.top = (y1 * 100).toFixed(3) + '%';
+    spot.style.width = ((x2 - x1) * 100).toFixed(3) + '%';
+    spot.style.height = ((y2 - y1) * 100).toFixed(3) + '%';
+    spot.addEventListener('click', () => show(block));
+    layer.append(spot);
+  }
+  layer.append(card);
+  container.append(layer);
+  // 点空白处关闭当前卡的轻量实现：层内非热区点击即收起。
+  layer.addEventListener('click', event => {
+    if (!card.hidden && !card.contains(event.target) && event.target === layer) card.hidden = true;
+  });
+}
+// Esc 关闭打开中的对象卡；模块级只注册一次。
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  for (const card of document.querySelectorAll('.object-card')) card.hidden = true;
+});
+
+function button(label, action) {
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'object-close';
+  close.textContent = label;
+  close.addEventListener('click', action);
+  return close;
+}
+
 // Announce selections with their page so downstream interactions (issue #5)
 // can anchor them without touching the viewer internals.
 export function bindPageSelection(container, getPage) {

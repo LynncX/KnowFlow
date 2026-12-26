@@ -111,6 +111,13 @@ aside { min-width: 0; }
 .page-text { position: absolute; inset: 0; overflow: hidden; }
 .page-text span { position: absolute; color: transparent; user-select: text; cursor: text; white-space: pre; font-size: 10px; }
 .page-text span.low { user-select: none; pointer-events: none; }
+.page-objects { position: absolute; inset: 0; }
+.object-spot { position: absolute; background: transparent; border: 1px dashed transparent; border-radius: 4px; padding: 0; cursor: pointer; }
+.object-spot:hover, .object-spot:focus-visible { border-color: #744ff6; background: rgba(116, 79, 246, .1); }
+.object-card { position: absolute; z-index: 6; background: white; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 13px; box-shadow: 0 8px 24px rgba(16, 18, 49, .16); }
+.object-card .object-close { float: right; border: 0; background: none; cursor: pointer; font-size: 14px; color: var(--muted, #666); }
+.object-card .latex { display: block; margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: 12px; background: var(--wash, #f2f4fb); border-radius: 6px; padding: 6px 8px; }
+.object-card img { display: block; max-width: 100%; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
 #custom-topic { background: var(--wash); border-radius: 12px; padding: 12px 16px; margin-block: 15px; }
 #custom-topic h3 { margin: 0; }
 #topic-existing { max-width: 100%; }

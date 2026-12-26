@@ -1,5 +1,5 @@
 import { watchReviews } from './skill-reminders.js'
-import { overlayPageText } from './page-text.js'
+import { overlayPageText, overlayPageObjects } from './page-text.js'
 let scanRequest = 0
 
 const $ = s => document.querySelector(s)
@@ -310,7 +310,8 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
   $('#media')?.pause()
   tab = mode
   current = {id, page:entry?.kind === 'pdf' ? anchor.page || 1 : undefined,
-    time:entry?.kind === 'video' ? anchor.time ?? anchor.start ?? 0 : undefined, step:anchor.title ? anchor : null}
+    time:entry?.kind === 'video' ? anchor.time ?? anchor.start ?? 0 : undefined, step:anchor.title ? anchor : null,
+    enhanced:entry?.enhanced}
   results = []
   activeQuiz = quiz ? {quiz,attempt} : undefined
   const pdf = current.page
@@ -366,8 +367,11 @@ function flip(page, bbox) {
   box.hidden = true
   const token = ++scanRequest
   $('#scan').onload = () => {
-    overlayPageText($('#scan').parentElement, current, page, () => token === scanRequest)
+    const fresh = () => token === scanRequest
+    overlayPageText($('#scan').parentElement, current, page, fresh)
       .catch(error => console.warn(`第 ${page} 页文字层：` + error.message))
+    if (current.enhanced) overlayPageObjects($('#scan').parentElement, current, page, fresh)
+      .catch(error => console.warn(`第 ${page} 页增强层：` + error.message))
     if (!bbox) return
     const [x,y,right,bottom] = bbox
     box.style.inset = [y,1-right,1-bottom,x].map(v => 100*v + '%').join(' ')

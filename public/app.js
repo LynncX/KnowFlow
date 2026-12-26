@@ -1,6 +1,6 @@
 'use strict';
 import { createPractice } from './practice.js';
-import { overlayPageText, bindPageSelection } from './page-text.js';
+import { overlayPageText, overlayPageObjects, bindPageSelection } from './page-text.js';
 const $ = id => document.getElementById(id);
 bindPageSelection($('viewer'), () => active.page);
 const storeKey = 'knowflow-v1';
@@ -221,8 +221,11 @@ function showPage(page) {
   image.onload = () => {
     if (token !== pageRequest) return;
     viewer.setAttribute('aria-busy', 'false');
-    overlayPageText(box, active.item, page, () => token === pageRequest)
+    const current = () => token === pageRequest;
+    overlayPageText(box, active.item, page, current)
       .catch(error => console.warn(`第 ${page} 页文字层：` + error.message));
+    if (active.item.enhanced) overlayPageObjects(box, active.item, page, current)
+      .catch(error => console.warn(`第 ${page} 页增强层：` + error.message));
   };
   image.onerror = () => {
     if (token !== pageRequest) return;
@@ -233,7 +236,6 @@ function showPage(page) {
   };
   box.append(image);
   viewer.replaceChildren(box);
-  image.src = source(active.item) + '/page?n=' + page;
   image.src = source(active.item) + '/page?n=' + page;
   clearTutor();
   updateAnchor();

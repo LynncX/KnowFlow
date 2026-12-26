@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { inspect, parseCaptions, pageImage, pageGeometry, startIndex, stopIndex, indexStatus, segments, searchMedia } from './media.mjs';
+import { readPageObjects } from './mineru.mjs';
 import { configuredAI, createAI, words } from './ai.mjs';
 import { openHistory } from './history.mjs';
 import { learn } from './learning.mjs';
@@ -98,6 +99,8 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
     if (pages && !suggested.has(item)) suggested.set(item, suggestions(pages));
     const skillPages = suggested.get(item);
     return { id, name, kind, pages: pages?.length, duration, captions: cues?.length ?? 0, series, outline,
+      enhanced: Boolean(pages && /^[a-f0-9]{64}$/.test(item.sha256 ?? '') &&
+        existsSync(join(directory, 'mineru', item.sha256))),
       suggestedPages: skillPages?.[defaultSkill], skillPages, indexStatus: status,
       hasText: Boolean(pages?.some(Boolean) || cues?.length || status.done) };
   }
@@ -197,10 +200,22 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       });
       if (method === 'GET' && p === '/api/history') return json(res, 200, history.all());
       if (method === 'POST' && p === '/api/attempt') return json(res, 200, await history.attempt(await body(req)));
-      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|captions|search))?$/.exec(p);
+      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|objects|captions|search))?$/.exec(p);
       if (match && (method === 'GET' || method === 'HEAD') && match[2] === 'file') {
         const item = get(match[1]);
         return await serveFile(req, res, pathOf(item), types[item.ext]);
+      }
+      const asset = /^\/api\/media\/([\da-f-]{36})\/mineru\/([\w.-]+\.jpe?g)$/.exec(p);
+      if (asset && method === 'GET') {
+        const item = get(asset[1]);
+        if (!/^[a-f0-9]{64}$/.test(item.sha256 ?? '')) fail(404, '该资料没有增强层。');
+        const file = join(directory, 'mineru', item.sha256, 'assets', asset[2]);
+        const bytes = await readFile(file).catch(error => {
+          if (error.code !== 'ENOENT') throw error;
+          fail(404, '增强层裁剪图不存在。');
+        });
+        res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+        return res.end(bytes);
       }
       if (match && method === 'GET' && match[2] === 'search') {
         const item = get(match[1]);
@@ -215,6 +230,12 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         const geometry = await pageGeometry(item, pathOf(item), page)
           .catch(e => fail(e.status ?? 422, e.message));
         return json(res, 200, geometry);
+      }
+      if (match && method === 'GET' && match[2] === 'objects') {
+        const item = get(match[1]), page = Number(url.searchParams.get('n'));
+        const objects = await readPageObjects(directory, item, page)
+          .catch(e => fail(e.status ?? 500, e.message));
+        return json(res, 200, objects);
       }
       if (match && method === 'GET' && match[2] === 'page') {
         const item = get(match[1]), page = Number(url.searchParams.get('n'));
