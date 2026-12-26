@@ -7,6 +7,24 @@ import { createEvidenceSearch, parseOCR, INDEX_VERSION } from './evidence/index.
 import { fingerprint, frameImage, pageImage, run, transcript, videoSegments } from './media-tools.mjs';
 export { inspect, parseCaptions, frameImage, pageImage, transcript, videoSegments } from './media-tools.mjs';
 
+// Page geometry for the PDF text overlay. Serves cached OCR lines with pixel
+// boxes; never launches OCR on pages that already carry native PDF text.
+export async function pageGeometry(item, file, page) {
+  if (item.kind !== 'pdf' || !Number.isInteger(page) || page < 1 || page > item.pages.length) {
+    throw Object.assign(new Error('页码无效。'), { status: 404 });
+  }
+  const native = item.pages[page - 1];
+  if (typeof native === 'string' && useful(native)) return { page, native: true, lines: [] };
+  await startIndex(item, file);
+  const index = indexes.get(item);
+  if (!index) return { page, lines: [] };
+  const ocr = await ensurePage(index, page).catch(error => {
+    throw Object.assign(new Error('本页文字层数据尚未就绪：' + error.message), { status: 503 });
+  });
+  return { page, width: ocr.width, height: ocr.height,
+    lines: ocr.lines.filter(line => line.text) };
+}
+
 const indexes = new WeakMap();
 const key = item => item.kind === 'pdf' ? item.pages.length : videoSegments(item.duration).length;
 const clean = text => text.replace(/(?<=\p{Script=Han}) +| +(?=\p{Script=Han})/gu, '').trim();

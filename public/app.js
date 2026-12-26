@@ -1,6 +1,8 @@
 'use strict';
 import { createPractice } from './practice.js';
+import { overlayPageText, bindPageSelection } from './page-text.js';
 const $ = id => document.getElementById(id);
+bindPageSelection($('viewer'), () => active.page);
 const storeKey = 'knowflow-v1';
 const workspaceKey = 'knowflow-workspace-v1';
 function readState(key = storeKey) {
@@ -212,12 +214,15 @@ function updateAnchor() {
 }
 function showPage(page) {
   active.page = page;
-  const token = ++pageRequest, viewer = $('viewer'), image = el('img');
+  const token = ++pageRequest, viewer = $('viewer'), image = el('img'), box = el('div'); box.className = 'page-view';
   viewer.setAttribute('aria-busy', 'true');
   image.alt = `PDF 第 ${page} 页`;
   $('pdf-original').href = source(active.item) + '/file#page=' + page;
   image.onload = () => {
-    if (token === pageRequest) viewer.setAttribute('aria-busy', 'false');
+    if (token !== pageRequest) return;
+    viewer.setAttribute('aria-busy', 'false');
+    overlayPageText(box, active.item, page, () => token === pageRequest)
+      .catch(error => console.warn(`第 ${page} 页文字层：` + error.message));
   };
   image.onerror = () => {
     if (token !== pageRequest) return;
@@ -226,7 +231,9 @@ function showPage(page) {
     viewer.setAttribute('aria-busy', 'false');
     viewer.replaceChildren(message, button('重试本页', () => showPage(page)));
   };
-  viewer.replaceChildren(image);
+  box.append(image);
+  viewer.replaceChildren(box);
+  image.src = source(active.item) + '/page?n=' + page;
   image.src = source(active.item) + '/page?n=' + page;
   clearTutor();
   updateAnchor();

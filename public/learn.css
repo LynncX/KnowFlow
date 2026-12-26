@@ -43,6 +43,11 @@ article button{margin:8px 8px 8px 0}
 #number{width:76px;padding:7px}
 #sheet{height:calc(90dvh - 172px);overflow:auto;background:#eef0f8;border-radius:10px}
 #scan{width:100%;display:block}
+.paper{position:relative;font-size:0}
+.page-text{position:absolute;inset:0;overflow:hidden}
+.page-text span{position:absolute;color:transparent;user-select:text;cursor:text;white-space:pre;font-size:10px}
+.zoom .page-text{width:160%}
+.page-text span.low{user-select:none;pointer-events:none}
 .zoom #scan{width:160%}
 video{width:100%;max-height:64dvh;background:#101231;border-radius:14px}
 #clip{font-size:13px;color:var(--muted);margin:12px 0}

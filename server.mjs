@@ -8,7 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspect, parseCaptions, pageImage, startIndex, stopIndex, indexStatus, segments, searchMedia } from './media.mjs';
+import { inspect, parseCaptions, pageImage, pageGeometry, startIndex, stopIndex, indexStatus, segments, searchMedia } from './media.mjs';
 import { configuredAI, createAI, words } from './ai.mjs';
 import { openHistory } from './history.mjs';
 import { learn } from './learning.mjs';
@@ -144,6 +144,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/demo': ['demo.html', 'text/html'],
         '/demo.css': ['demo.css', 'text/css'],
         '/demo.js': ['demo.js', 'text/javascript'],
+        '/page-text.js': ['page-text.js', 'text/javascript'],
         '/mark.svg': ['mark.svg', 'image/svg+xml'],
         '/classic': ['index.html', 'text/html'],
         '/selection-sort.pdf': ['selection-sort.pdf', 'application/pdf'],
@@ -196,7 +197,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       });
       if (method === 'GET' && p === '/api/history') return json(res, 200, history.all());
       if (method === 'POST' && p === '/api/attempt') return json(res, 200, await history.attempt(await body(req)));
-      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|captions|search))?$/.exec(p);
+      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|captions|search))?$/.exec(p);
       if (match && (method === 'GET' || method === 'HEAD') && match[2] === 'file') {
         const item = get(match[1]);
         return await serveFile(req, res, pathOf(item), types[item.ext]);
@@ -208,6 +209,12 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         const results = !query && item.kind === 'video' ? segments(item)
           : await searchMedia(item, pathOf(item), query, limit);
         return json(res, 200, { results: query ? results.filter(hit => hit.score > 0) : results });
+      }
+      if (match && method === 'GET' && match[2] === 'text') {
+        const item = get(match[1]), page = Number(url.searchParams.get('n'));
+        const geometry = await pageGeometry(item, pathOf(item), page)
+          .catch(e => fail(e.status ?? 422, e.message));
+        return json(res, 200, geometry);
       }
       if (match && method === 'GET' && match[2] === 'page') {
         const item = get(match[1]), page = Number(url.searchParams.get('n'));

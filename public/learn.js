@@ -1,4 +1,6 @@
 import { watchReviews } from './skill-reminders.js'
+import { overlayPageText } from './page-text.js'
+let scanRequest = 0
 
 const $ = s => document.querySelector(s)
 const paths = {
@@ -362,7 +364,10 @@ function flip(page, bbox) {
   $('#number').value = page
   const box = $('#match')
   box.hidden = true
+  const token = ++scanRequest
   $('#scan').onload = () => {
+    overlayPageText($('#scan').parentElement, current, page, () => token === scanRequest)
+      .catch(error => console.warn(`第 ${page} 页文字层：` + error.message))
     if (!bbox) return
     const [x,y,right,bottom] = bbox
     box.style.inset = [y,1-right,1-bottom,x].map(v => 100*v + '%').join(' ')
