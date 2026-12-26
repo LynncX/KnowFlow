@@ -110,6 +110,8 @@ aside { min-width: 0; }
 .page-view img { margin: 0; }
 .page-text { position: absolute; inset: 0; overflow: hidden; }
 .page-text span { position: absolute; color: transparent; user-select: text; cursor: text; white-space: pre; font-size: 10px; }
+.page-text span::selection { background: transparent; }
+.page-text span.sel { background: rgba(76,110,245,.30); }
 .page-text span.low { user-select: none; pointer-events: none; }
 .page-objects { position: absolute; inset: 0; }
 .object-spot { position: absolute; background: transparent; border: 1px dashed transparent; border-radius: 4px; padding: 0; cursor: pointer; }

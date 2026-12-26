@@ -2,7 +2,24 @@
 // make scanned pages selectable. Low-confidence lines stay out of the selection.
 export const OCR_MIN_CONFIDENCE = 60;
 
+// 选区高亮：浏览器原生高亮按 span 内部 10px 字形行盒绘制，与图片行错位，
+// 因此禁用原生绘制，改为给选区触及的 span 盒子（与图片行等大）加自绘背景。
+const trackedContainers = new Set();
+function updateSelectionHighlight() {
+  const sel = document.getSelection?.();
+  for (const container of trackedContainers) {
+    container.querySelectorAll('.page-text span.sel').forEach(s => s.classList.remove('sel'));
+    if (!sel || sel.isCollapsed || !sel.rangeCount) continue;
+    const range = sel.getRangeAt(0);
+    container.querySelectorAll('.page-text span:not(.low)').forEach(span => {
+      if (range.intersectsNode(span)) span.classList.add('sel');
+    });
+  }
+}
+document.addEventListener('selectionchange', updateSelectionHighlight);
+
 export async function overlayPageText(container, item, page, stillCurrent) {
+  trackedContainers.add(container);
   const geometry = await fetch('/api/media/' + item.id + '/text?n=' + page).then(r => {
     if (!r.ok) throw new Error('文字层加载失败 ' + r.status);
     return r.json();
@@ -24,6 +41,7 @@ export async function overlayPageText(container, item, page, stillCurrent) {
     span.style.height = ((y2 - y1) / height * 100).toFixed(3) + '%';
     layer.append(span);
   }
+  container.querySelectorAll(':scope > .page-text').forEach(old => old.remove());
   container.append(layer);
 }
 

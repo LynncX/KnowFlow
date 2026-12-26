@@ -62,6 +62,8 @@ article button{margin:8px 8px 8px 0}
 .paper{position:relative;font-size:0}
 .page-text{position:absolute;inset:0;overflow:hidden}
 .page-text span{position:absolute;color:transparent;user-select:text;cursor:text;white-space:pre;font-size:10px}
+.page-text span::selection{background:transparent}
+.page-text span.sel{background:rgba(76,110,245,.30)}
 .zoom .page-text{width:160%}
 .page-text span.low{user-select:none;pointer-events:none}
 .page-objects{position:absolute;inset:0}
