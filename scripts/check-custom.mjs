@@ -23,6 +23,7 @@ await withReader(async ({ base, page, pdf, directory }) => {
     await page.locator('[data-a="open:' + id + '"]').first().click();
   }
   async function diagnose() {
+    await page.click('[data-a=awaken]').catch(() => {}); // 默认沉浸态时先唤起伴学栏
     await page.click('[data-a="tab:quiz"]');
     await page.getByRole('button', { name: '从当前位置创建知识点' }).click();
     await page.locator('#topic-title:focus').waitFor();

@@ -1,5 +1,5 @@
 import { watchReviews } from './skill-reminders.js'
-import { overlayPageText, overlayPageObjects } from './page-text.js'
+import { bindPageSelection, overlayPageText, overlayPageObjects } from './page-text.js'
 let scanRequest = 0
 
 const $ = s => document.querySelector(s)
@@ -229,7 +229,7 @@ function records() {
     const attempts = historyData.attempts.filter(a => a.quizId === q.uuid)
     return '<article><small>' + date(q) + '</small><h3>' + esc(quizzes ? q.questions?.[0]?.prompt || q.insufficient : q.question) +
       '</h3>' + (quizzes ? attempts.map(a => btn('attempt:' + a.uuid,date(a) + ' · ' + a.score + '/' + a.total,'outline')).join('') +
-      (q.questions ? btn('record:' + q.uuid,attempts.length ? '再做一次' : '继续答题','primary') : '') : '<p class="prose">' + esc(q.answer) + '</p>') +
+      (q.questions ? btn('record:' + q.uuid,attempts.length ? '再做一次' : '继续答题','primary') : '') : (renderBlocks(q) + '<p class="prose">' + (q.answerHtml || esc(q.answer)) + '</p>')) +
       '<div>' + actions + '</div></article>'
   }).join('') : '<p class="blank">在阅读或播放时点击「' + (quizzes ? '出题' : '提问') + '」，记录将保存在这里。</p>') + '</section>'
 }
@@ -317,17 +317,25 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
   const pdf = current.page
   $('#viewer').innerHTML = '<div class="flex spread heading"><div class="desc"><strong>' +
     esc(entry?.name || '资料已删除') + '</strong><p id="location"></p></div><div class="flex">' +
-    btn('settings',ic('settings'),'bookmark','模型设置') + btn('close',ic('close'),'bookmark','关闭') +
-    '</div></div><div id="notice" role="status"></div><div class="reader"><section>' +
+    btn('companion',ic('layout'),'quiet',companionTitle()) + btn('settings',ic('settings'),'bookmark','模型设置') + btn('close',ic('close'),'bookmark','关闭') +
+    '</div></div><div id="notice" role="status"></div><div class="reader">' +
+    btn('awaken',ic('star',16),'quiet','唤起 AI 伴学') + '<section>' +
     (entry ? (pdf ? '<div class="pageTools">' + btn('prev','上一页','outline') +
       '<input id="number" aria-label="页码" type="number" min="1" max="' + entry.pages + '"> / ' + entry.pages +
       btn('next','下一页','outline') + btn('zoom','放大','quiet') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
-      '<div id="sheet"><div class="paper"><img id="scan" alt="PDF 当前页"><div id="match" hidden></div></div></div>' :
+      '<div id="sheet"><div class="paper"><img id="scan" alt="PDF 当前页"><div id="match" hidden></div><div id="annotations" aria-hidden="true"></div></div></div>' :
       '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div>') :
       '<p>原资料已删除，答题记录仍可查看。</p>') +
     (current.step ? '<div class="hint"><strong>' + esc(anchor.title) + '</strong><p>' + esc(anchor.reason || anchor.text || '') + '</p></div>' : '') +
-    '</section><section class="companion"><div id="tabs" class="tabs"></div><div id="content"></div></section></div>'
+    '</section><section class="companion"><div id="tabs" class="tabs"></div><div id="content"></div></section></div>' +
+    '<div id="selbubble" hidden></div>'
+  applyCompanion()
   if (!$('#viewer').open) $('#viewer').showModal()
+  if (pdf && !$('#sheet').dataset.selectionBound) {
+    $('#sheet').dataset.selectionBound = '1'
+    bindPageSelection($('#sheet'), () => current.page)
+    $('#sheet').addEventListener('pageselection', e => showBubble(e.detail))
+  }
   if (pdf) {
     $('#scan').onerror = () => status('页面加载失败，请尝试打开原 PDF。',true)
     $('#number').onchange = e => flip(Number(e.target.value))
@@ -357,6 +365,81 @@ function locate() {
   prefs.positions[id] = {page,time}
   prefs.last = id
   save()
+}
+
+// 划选驱动交互（issue #5 MVP）：pageselection 事件 → 选区气泡菜单。
+// 解释/考考我走既有 ask/quiz 管道（自动带页码+选区原文）；提问把选区放进输入框。批注层留待下一批。
+function showBubble({ page, text }) {
+  hideBubble()
+  const bubble = $('#selbubble')
+  const short = text.length > 60 ? text.slice(0, 60) + '…' : text
+  bubble.innerHTML = '<strong>' + esc(short) + '</strong><div class="flex">' +
+    btn('sel-explain','✨ 解释','primary') + btn('sel-quiz','🎯 考考我','outline') + btn('sel-ask','💬 提问','outline') + '</div>'
+  bubble.hidden = false
+  const range = getSelection?.()?.rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : null
+  const rect = bubble.getBoundingClientRect()
+  let x = range ? range.left + range.width / 2 - rect.width / 2 : 40
+  let y = range ? range.top - rect.height - 10 : 40
+  x = Math.max(8, Math.min(x, innerWidth - rect.width - 8))
+  y = Math.max(8, y)
+  if (range && range.top < rect.height + 20) y = range.bottom + 10
+  bubble.style.left = x + 'px'
+  bubble.style.top = y + 'px'
+  bubble.onclick = e => {
+    const action = e.target.closest('[data-a]')?.dataset.a
+    if (!action) return
+    hideBubble()
+    const quoted = '（第' + page + '页选区）「' + text + '」'
+    const wake = () => { if ($('#viewer').dataset.companion === 'hide') setCompanion('float') }
+    if (action === 'sel-explain') { wake(); ask(false, '请解释这段内容，用我当前的进度能听懂的话：' + quoted) }
+    else if (action === 'sel-quiz') { wake(); ask(true, '考考我这段内容：' + quoted) }
+    else if (action === 'sel-ask') {
+      wake()
+      tab = 'chat'
+      tutor()
+      $('#query').value = current.draft = '关于 ' + quoted + '，我想问：'
+      $('#query').focus()
+    }
+  }
+}
+function hideBubble() {
+  const bubble = $('#selbubble')
+  if (bubble) bubble.hidden = true
+}
+document.addEventListener('click', e => {
+  if (!$('#selbubble')?.hidden && !e.target.closest('#selbubble')) {
+    // 拖拽划选结束也会派发 click（选区未折叠），这是显示气泡的来源，不能关
+    if (!getSelection()?.isCollapsed) return
+    hideBubble()
+  }
+}, true)
+document.addEventListener('keydown', e => {
+  const bubble = $('#selbubble')
+  if (e.key === 'Escape' && bubble && !bubble.hidden) { e.preventDefault(); e.stopPropagation(); hideBubble(); return }
+  if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '')) return
+  if (!$('#viewer')?.open || (bubble && bubble.hidden)) return
+  const text = String(getSelection?.() ?? '').trim()
+  if (!text) return
+  if (e.key === 'e' || e.key === 'E') { hideBubble(); if ($('#viewer').dataset.companion === 'hide') setCompanion('float'); ask(false, '请解释这段内容，用我当前的进度能听懂的话：（第' + current.page + '页选区）「' + text.slice(0, 300) + '」') }
+  else if (e.key === 'q' || e.key === 'Q') { hideBubble(); if ($('#viewer').dataset.companion === 'hide') setCompanion('float'); ask(true, '考考我这段内容：（第' + current.page + '页选区）「' + text.slice(0, 300) + '」') }
+})
+
+// AI 伴学栏三态：hide 沉浸 / float 浮层 / dock 分栏。偏好记忆在 prefs（localStorage）。
+const companionStates = ['hide','float','dock']
+function applyCompanion() {
+  const state = companionStates.includes(prefs.companion) ? prefs.companion : 'hide'
+  $('#viewer').dataset.companion = state
+  const button = $('[data-a=companion]')
+  if (button) { button.title = companionTitle(); button.setAttribute('aria-label', companionTitle()) }
+}
+function companionTitle() {
+  return { hide:'伴学：隐藏（点击切为浮层）', float:'伴学：浮层（点击切为分栏）', dock:'伴学：分栏（点击隐藏）' }[prefs.companion || 'hide'] || ''
+}
+function setCompanion(state) {
+  prefs.companion = state
+  save()
+  applyCompanion()
 }
 function flip(page, bbox) {
   const max = item(current.id).pages
@@ -418,13 +501,249 @@ function conversation() {
   const entries = historyData.questions.filter(q => q.id === current.id)
   thread.innerHTML = entries.length ? entries.slice().reverse().map(q =>
     '<div class="question">' + esc(q.question) + '</div><div class="answer">' +
-    link('goto:' + q.uuid,where(q)) + '<div class="prose">' + esc(q.answer) + '</div>' + references(q) + '</div>').join('') :
+    link('goto:' + q.uuid,where(q)) + renderBlocks(q) + renderAnswerMarkdown(q.answer) + references(q) + '</div>').join('') :
     '<div class="blank">' + ic('star',28) + '<h3>AI 伴学</h3><p>翻到想问的页面或暂停在某一帧，直接提问。也可以生成随堂测验。</p></div>'
+  mountDynamic(thread)
   thread.scrollTop = thread.scrollHeight
 }
 function references(q) {
   return q.sources?.length ? '<details><summary>查看依据 · ' + q.sources.length + '</summary>' +
     q.sources.map((s,i) => btn('ref:' + q.uuid + ':' + i,esc(s.name) + ' · ' + where(s) + '<br>' + esc(s.text || s.title || ''),'source')).join('') + '</details>' : ''
+}
+// 生成式 UI：白名单组件渲染。数学由服务端 KaTeX 渲染成受信 HTML；
+// 任何一块渲染失败只降级该块（console.warn），不影响其余内容。
+let katexLoading
+function loadKatex() {
+  if (window.katex) return Promise.resolve(window.katex)
+  if (!katexLoading) {
+    katexLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = '/vendor/katex/katex.min.js'
+      script.onload = () => resolve(window.katex)
+      script.onerror = () => { katexLoading = undefined; reject(Error('katex 加载失败')) }
+      document.head.append(script)
+    })
+  }
+  return katexLoading
+}
+// 回答正文渲染：markdown → DOMPurify 消毒；$$…$$/$…$ 先占位后 KaTeX 异步增强；
+// ```mermaid 围栏转图（模型训练惯性，不依赖 blocks 协议）。
+function renderAnswerMarkdown(text) {
+  const math = []
+  const staged = text.replace(/\$\$([^\n]+?)\$\$|\$([^\n$]+?)\$/g, (whole, display, inline) => {
+    math.push({ whole, display: Boolean(display), latex: display ?? inline })
+    return '\n@@MATH' + (math.length - 1) + '@@\n'
+  })
+  let html
+  try {
+    html = DOMPurify.sanitize(marked.parse(staged))
+  } catch (e) {
+    console.warn('markdown 渲染失败，降级纯文本：', e.message)
+    return '<p class="prose">' + esc(text) + '</p>'
+  }
+  html = html.replace(/@@MATH(\d+)@@/g, (m, idx) => {
+    const item = math[Number(idx)]
+    if (!item) return m
+    return '<code class="math-pending' + (item.display ? ' math-block' : '') + '">' + esc(item.latex) + '</code>'
+  })
+  return '<div class="md-answer">' + html + '</div>'
+}
+async function enhanceMath(root) {
+  const pending = [...root.querySelectorAll('.math-pending')]
+  if (!pending.length) return
+  try {
+    const katex = await loadKatex()
+    for (const node of pending) {
+      const display = node.classList.contains('math-block')
+      node.outerHTML = katex.renderToString(node.textContent, { displayMode: display, throwOnError: false })
+    }
+  } catch (e) { console.warn('公式渲染失败，保留 LaTeX 源码：', e.message) }
+}
+async function enhanceMermaidFences(root) {
+  const fences = [...root.querySelectorAll('code.language-mermaid')]
+  for (const node of fences) {
+    const pre = node.closest('pre')
+    const host = document.createElement('div')
+    host.className = 'mermaid-host block-card diagram'
+    host.setAttribute('data-mermaid', node.textContent)
+    pre.replaceWith(host)
+  }
+  if (fences.length) mountDynamic(root)
+}
+
+let mermaidLoading
+function loadMermaid() {
+  if (window.mermaid) return Promise.resolve(window.mermaid)
+  if (!mermaidLoading) {
+    mermaidLoading = new Promise((resolve, reject) => {
+      const script = document.createElement('script')
+      script.src = '/vendor/mermaid/mermaid.min.js'
+      script.onload = () => { window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'neutral', themeVariables: { fontSize: '13px' } }); resolve(window.mermaid) }
+      script.onerror = () => { mermaidLoading = undefined; reject(Error('mermaid 加载失败')) }
+      document.head.append(script)
+    })
+  }
+  return mermaidLoading
+}
+function chartSvg(block) {
+  const W = 420, H = 240, pad = 34, colors = ['#14958a', '#4c6ef5', '#e8590c', '#9c36b5']
+  const all = block.series.flatMap(s => s.data)
+  const max = Math.max(...all, 0), min = Math.min(...all, 0)
+  const span = (max - min) || 1
+  const x = i => pad + i * (W - pad * 2) / Math.max(block.xLabels.length - 1, 1)
+  const y = v => H - pad - (v - min) * (H - pad * 2) / span
+  let out = ''
+  for (const v of [max, (max + min) / 2, min])
+    out += '<line x1="' + pad + '" y1="' + y(v) + '" x2="' + (W - pad) + '" y2="' + y(v) + '" stroke="#e4e6f2"/>' +
+      '<text x="' + (pad - 6) + '" y="' + (y(v) + 4) + '" font-size="10" text-anchor="end" fill="#505a77">' + (+v.toFixed(2)) + '</text>'
+  block.xLabels.forEach((label, i) => {
+    out += '<text x="' + x(i) + '" y="' + (H - pad + 14) + '" font-size="10" text-anchor="middle" fill="#505a77">' + esc(label) + '</text>'
+  })
+  if (block.type === 'bar') {
+    const width = (W - pad * 2) / block.xLabels.length
+    block.series.forEach((s, si) => s.data.forEach((v, i) => {
+      out += '<rect x="' + (pad + i * width + width * si / block.series.length + 1) + '" y="' + y(Math.max(v, 0)) +
+        '" width="' + Math.max(width / block.series.length - 2, 2) + '" height="' + Math.abs(y(v) - y(0)) +
+        '" fill="' + colors[si % colors.length] + '"/>'
+    }))
+  } else {
+    block.series.forEach((s, si) => {
+      const points = s.data.map((v, i) => x(i) + ',' + y(v)).join(' ')
+      if (block.type === 'line') out += '<polyline points="' + points + '" fill="none" stroke="' + colors[si % colors.length] + '" stroke-width="2"/>'
+      else s.data.forEach((v, i) => { out += '<circle cx="' + x(i) + '" cy="' + y(v) + '" r="3" fill="' + colors[si % colors.length] + '"/>' })
+    })
+  }
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img">' + out + '</svg>' +
+    block.series.map((s, si) => '<span class="legend"><i style="background:' + colors[si % colors.length] + '"></i>' + esc(s.name) + '</span>').join('')
+}
+async function renderDiagram(node) {
+  const mermaid = await loadMermaid()
+  let source = node.dataset.mermaid
+  try {
+    const { svg } = await mermaid.render('mmd-' + Math.random().toString(36).slice(2), source)
+    node.innerHTML = svg
+    node.removeAttribute('data-mermaid')
+    return
+  } catch (e) {
+    // 防御重试：模型常把 [a2]、(补充) 这类形状字符写进节点文本，全角化后重试一次
+    source = source.replace(/[\[\](){}]/g, ch => ({ '[': '［', ']': '］', '(': '（', ')': '）', '{': '｛', '}': '｝' }[ch]))
+    const { svg } = await mermaid.render('mmd-' + Math.random().toString(36).slice(2), source)
+    node.innerHTML = svg
+    node.removeAttribute('data-mermaid')
+  }
+}
+function renderBlocks(q) {
+  if (!Array.isArray(q.blocks) || !q.blocks.length) return ''
+  return '<div class="blocks">' + q.blocks.map(block => {
+    try {
+      if (block.kind === 'concept') return '<div class="block-card concept"><strong>' + esc(block.term) + '</strong>' +
+        '<p class="prose">' + (block.definitionHtml || esc(block.definition)) + '</p>' + concepts(block.refs) + '</div>'
+      if (block.kind === 'table') return '<div class="block-card"><div class="table-scroll"><table class="block-table">' +
+        (block.title ? '<caption>' + esc(block.title) + '</caption>' : '') +
+        '<thead><tr>' + block.columns.map(c => '<th>' + esc(c) + '</th>').join('') + '</tr></thead><tbody>' +
+        block.rows.map(r => '<tr>' + r.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>').join('') +
+        '</tbody></table></div></div>'
+      if (block.kind === 'derivation') return '<div class="block-card derivation">' +
+        (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') +
+        '<ol class="block-steps">' + block.steps.map(s => '<li>' +
+          (s.label ? '<span class="step-label">' + esc(s.label) + '</span>' : '') +
+          (s.html ? '<span class="katex-host">' + s.html + '</span>'
+                  : '<code class="latex">' + esc(s.latex) + '</code>') + '</li>').join('') + '</ol></div>'
+      if (block.kind === 'diagram') return '<div class="block-card diagram">' +
+        '<div class="block-head">' + (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') + btn('expand','⛶','outline') + '</div>' +
+        '<div class="mermaid-host" data-mermaid="' + esc(block.mermaid) + '" data-expand="' + esc(block.title || '思维导图') + '"><code class="latex">' + esc(block.mermaid) + '</code></div></div>'
+      if (block.kind === 'chart') return '<div class="block-card chart">' +
+        '<div class="block-head">' + (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') + btn('expand','⛶','outline') + '</div>' +
+        '<div class="chart-host" data-expand="' + esc(block.title || '图表') + '">' + chartSvg(block) + '</div></div>'
+      if (block.kind === 'evidence') {
+        if (block.etype === 'formula') return '<div class="block-card evidence">' +
+          (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') +
+          (block.html ? '<span class="katex-host">' + block.html + '</span>' : '<code class="latex">' + esc(block.latex) + '</code>') +
+          concepts(block.refs) + '</div>'
+        if (block.etype === 'image') return '<div class="block-card evidence">' +
+          '<div class="block-head">' + (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') + btn('expand','⛶','outline') + '</div>' +
+          '<img class="evidence-img" data-expand="' + esc(block.title || '资料插图') + '" src="/api/media/' + encodeURIComponent(q.id) + '/mineru/' + encodeURIComponent(block.image) + '" alt="资料插图">' +
+          concepts(block.refs) + '</div>'
+        return ''
+      }
+      if (block.kind === 'quiz' && block.quizId) return '<div class="block-card quiz">' +
+        btn('embed:' + block.quizId,'🧠 考考我 · ' + (block.count || 3) + ' 题','primary') + '</div>'
+      if (block.kind === 'html') {
+        return '<div class="block-card html-block">' +
+          '<div class="block-head">' + (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') + btn('expand','⛶','outline') + '</div>' +
+          '<iframe class="block-frame" data-expand="' + esc(block.title || '交互图形') + '" sandbox="allow-scripts" ' +
+          'referrerpolicy="no-referrer" src="/sandbox#' + encodeURIComponent(block.code) + '"></iframe></div>'
+      }
+      return ''
+    } catch (e) { console.warn('组件块渲染失败，已降级：', e.message); return '' }
+  }).join('') + '</div>'
+}
+function mountDynamic(root) {
+  root.querySelectorAll('[data-mermaid]').forEach(node => renderDiagram(node).catch(e => console.warn('mermaid 渲染失败：', e.message)))
+  enhanceMath(root)
+  enhanceMermaidFences(root)
+}
+// lightbox：块内容全屏查看，滚轮缩放 + 拖拽平移 + 重置 + Esc 关闭
+let lightboxState
+function ensureLightbox() {
+  if ($('#lightbox')) return
+  const overlay = document.createElement('dialog')
+  overlay.id = 'lightbox'
+  overlay.innerHTML = '<div class="lightbox-bar"><span id="lightbox-title"></span>' +
+    btn('lightbox-reset', '重置', 'outline') + btn('lightbox-close', '关闭 ✕', 'outline') + '</div>' +
+    '<div class="lightbox-stage"><div class="lightbox-content"></div></div>'
+  document.body.append(overlay)
+  const stage = overlay.querySelector('.lightbox-stage'), content = overlay.querySelector('.lightbox-content')
+  lightboxState = { scale: 1, tx: 0, ty: 0, content, stage }
+  const apply = () => { content.style.transform = 'translate(' + lightboxState.tx + 'px,' + lightboxState.ty + 'px) scale(' + lightboxState.scale + ')' }
+  const reset = () => { lightboxState.scale = 1; lightboxState.tx = 0; lightboxState.ty = 0; apply() }
+  overlay.querySelector('[data-a="lightbox-reset"]').onclick = reset
+  overlay.querySelector('[data-a="lightbox-close"]').onclick = () => overlay.close()
+  overlay.addEventListener('wheel', e => {
+    e.preventDefault()
+    lightboxState.scale = Math.min(Math.max(lightboxState.scale * (e.deltaY < 0 ? 1.12 : 0.9), 0.2), 12)
+    apply()
+  }, { passive: false })
+  let drag = null
+  stage.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, tx: lightboxState.tx, ty: lightboxState.ty }; stage.setPointerCapture(e.pointerId) })
+  stage.addEventListener('pointermove', e => {
+    if (!drag) return
+    lightboxState.tx = drag.tx + e.clientX - drag.x
+    lightboxState.ty = drag.ty + e.clientY - drag.y
+    apply()
+  })
+  stage.addEventListener('pointerup', () => { drag = null })
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && overlay.open) { e.preventDefault(); e.stopPropagation(); overlay.close() }
+  })
+}
+function openLightbox(title, node) {
+  ensureLightbox()
+  const overlay = $('#lightbox')
+  overlay.querySelector('#lightbox-title').textContent = title || ''
+  const content = overlay.querySelector('.lightbox-content')
+  const clone = node.cloneNode(true)
+  clone.removeAttribute('style')
+  clone.classList?.remove('evidence-img')
+  content.replaceChildren(clone)
+  if (!overlay.open) overlay.showModal()
+  overlay.querySelector('[data-a="lightbox-reset"]').click()
+  overlay.querySelector('[data-a="lightbox-close"]').focus()
+}
+function closeLightbox() {
+  const overlay = $('#lightbox')
+  if (overlay?.open) overlay.close()
+  overlay?.querySelector('.lightbox-content')?.replaceChildren()
+}
+function expandButton(title, node) {
+  const b = btn('lightbox', '⛶', 'outline')
+  b.title = '全屏查看'
+  b.addEventListener('click', e => { e.stopPropagation(); openLightbox(title, node) })
+  return b
+}
+function concepts(refs) {
+  return Array.isArray(refs) && refs.length
+    ? '<p class="block-refs">' + refs.map(r => '<span class="cite">证据 ' + esc(r) + '</span>').join('') + '</p>' : ''
 }
 async function search(query) {
   const hits = $('#hits')
@@ -447,8 +766,9 @@ function ask(quiz) {
     player?.pause()
     if (player && (player.readyState < 1 || player.seeking)) throw Error('视频定位中，请稍后重试。')
     const snapshot = current
-    const question = quiz ? undefined : $('#query').value.trim()
+    const question = arguments.length > 1 ? arguments[1] : quiz ? undefined : $('#query').value.trim()
     const record = await post(quiz ? 'quiz' : 'ask',{...context(),id:current.id,page:current.page,time:player?.currentTime,question})
+    if (record.embeddedQuiz) historyData.quizzes.unshift(record.embeddedQuiz)
     historyData[quiz ? 'quizzes' : 'questions'].unshift(record)
     if (snapshot !== current || !$('#viewer').open) { render(); return '已保存至' + (quiz ? '测验' : '问答') + '记录。' }
     if (quiz) {
@@ -517,6 +837,8 @@ document.addEventListener('click', e => {
   switch (action) {
     case 'menu': document.body.classList.add('expanded'); break
     case 'go': go(id); break
+    case 'companion': setCompanion(companionStates[(companionStates.indexOf(prefs.companion || 'hide') + 1) % 3]); break
+    case 'awaken': setCompanion((prefs.companion || 'hide') === 'hide' ? 'float' : 'hide'); break
     case 'settings': $('#settings').showModal(); break
     case 'close': button.closest('dialog').close(); break
     case 'import': if (!busy) $('#picker').showModal(); break
@@ -544,7 +866,13 @@ document.addEventListener('click', e => {
       go('path')
       break
     }
-    case 'record': case 'goto': case 'attempt': case 'ref': {
+    case 'expand': {
+      const card = button.closest('.block-card')
+      const target = card?.querySelector('svg, iframe.block-frame, img.evidence-img')
+      if (target) openLightbox(card.querySelector('.block-head strong')?.textContent || '查看', target)
+      break
+    }
+    case 'record': case 'goto': case 'attempt': case 'ref': case 'embed': {
       const attempt = action === 'attempt' ? historyData.attempts.find(a => a.uuid === id) : null
       const quiz = historyData.quizzes.find(q => q.uuid === (attempt?.quizId || id))
       const q = quiz || historyData.questions.find(q => q.uuid === id)

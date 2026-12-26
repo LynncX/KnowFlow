@@ -35,9 +35,25 @@ article button{margin:8px 8px 8px 0}
 #status:not(:empty),#notice:not(:empty){margin-bottom:16px;padding:12px 16px;border-radius:12px;color:#4442bd;background:#e7e8ff;overflow-wrap:anywhere}
 #status.error,#notice.error,.wrong{background:#ffeded;color:#9b3241}
 .error{color:#ac3345}
-#viewer{width:min(1560px,97vw);max-height:97dvh}
+#viewer{width:98vw;height:98dvh;max-height:98dvh;border-radius:14px}
 #viewer .heading p{margin:5px 0}
-.reader{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(330px,1fr);gap:18px}
+.reader{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(330px,1fr);gap:18px;position:relative}
+/* AI 伴学三态：hide 沉浸（PDF 占满）/ float 浮层（覆盖 PDF 右侧）/ dock 分栏 */
+#viewer[data-companion=hide] .reader{grid-template-columns:minmax(0,1fr)}
+#viewer[data-companion=hide] .companion{display:none}
+#viewer[data-companion=float] .reader{grid-template-columns:minmax(0,1fr)}
+#viewer[data-companion=float] .companion{position:absolute;right:8px;top:8px;bottom:8px;width:min(430px,72%);z-index:5;background:rgba(245,246,253,.97);box-shadow:0 8px 32px rgba(20,30,80,.25);backdrop-filter:blur(3px)}
+[data-a=awaken]{display:none;position:absolute;right:12px;top:12px;z-index:6;background:#fff;box-shadow:0 2px 10px rgba(20,30,80,.25)}
+/* 工具按钮（quiet/outline/bookmark 类此前无样式定义，浅色背景上不可见） */
+#viewer button.quiet:not([data-a=awaken]),#viewer button.outline,#viewer button.bookmark{display:inline-flex;align-items:center;justify-content:center;min-width:34px;height:34px;padding:0 8px;border:1px solid #d9dcf0;border-radius:10px;background:#fff;color:var(--muted);cursor:pointer}
+#viewer button.quiet:hover,#viewer button.outline:hover,#viewer button.bookmark:hover{border-color:var(--blue);color:var(--blue)}
+.block-card button.outline{min-width:30px;height:30px;border-radius:8px}
+#viewer[data-companion=hide] [data-a=awaken]{display:inline-flex}
+.paper{position:relative}
+#annotations{position:absolute;inset:0;pointer-events:none}
+#selbubble{position:fixed;z-index:60;display:flex;flex-direction:column;gap:6px;max-width:min(420px,90vw);padding:10px 12px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 6px 24px rgba(20,30,80,.22)}
+#selbubble strong{font-size:13px;color:#556;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+#selbubble .flex{gap:6px}
 .pageTools{margin:0 0 12px;flex-wrap:wrap}
 .pageTools button{padding:0 10px;height:36px}
 #number{width:76px;padding:7px}
@@ -79,6 +95,7 @@ details{margin:10px 0}
 summary{cursor:pointer;color:var(--blue)}
 @media(max-width:900px){
  .reader,.layout{grid-template-columns:minmax(0,1fr)}
+ #viewer[data-companion=float] .companion{width:min(92%,340px)}
  .layout>.rail+ .rail{position:static}
  #sheet{height:52dvh}
  .companion{height:60dvh}
@@ -100,3 +117,55 @@ summary{cursor:pointer;color:var(--blue)}
 #hits .source {display:flex;width:100%;text-align:left;padding:12px 8px;height:auto}
 #hits .source > span {min-width:0;width:100%;white-space:normal}
 #hits .snippet {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;margin-top:5px;color:#566078;line-height:1.6;font-size:13px;font-weight:400}
+
+/* 生成式 UI：白名单组件卡（概念卡/对比表/推导块/内嵌小测入口） */
+.blocks { display: flex; flex-direction: column; gap: 10px; margin: 10px 0; }
+.block-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: white; display: flex; flex-direction: column; gap: 8px; }
+.block-card.concept strong { color: var(--blue); font-size: 15px; }
+.block-card .prose { margin: 0; }
+.block-refs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
+.block-refs .cite { font-size: 12px; color: #505a77; background: var(--wash); border-radius: 7px; padding: 2px 8px; }
+.block-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.block-table caption { text-align: left; font-weight: 600; padding-bottom: 6px; }
+.block-table th, .block-table td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+.block-table th { background: var(--wash); }
+.block-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
+.block-steps .step-label { display: block; font-size: 13px; color: #505a77; }
+.block-steps .latex { display: block; font-family: ui-monospace, 'Cascadia Code', monospace; font-size: 13px; background: var(--wash); border-radius: 8px; padding: 7px 10px; white-space: pre-wrap; word-break: break-word; }
+.block-card.quiz button { align-self: flex-start; }
+
+/* markdown 回答排版 */
+.md-answer { line-height: 1.65; }
+.md-answer h1, .md-answer h2, .md-answer h3 { margin: 10px 0 6px; font-size: 15px; }
+.md-answer ul, .md-answer ol { margin: 6px 0; padding-left: 20px; }
+.md-answer pre { background: var(--wash); border-radius: 8px; padding: 9px 11px; overflow-x: auto; font-size: 12.5px; }
+.md-answer code { font-family: ui-monospace, 'Cascadia Code', monospace; }
+.md-answer table { border-collapse: collapse; }
+.md-answer p { margin: 6px 0; }
+.math-pending { color: #505a77; }
+
+/* 块头与全屏按钮 */
+.block-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.block-head [data-a="lightbox"] { padding: 2px 8px; font-size: 13px; }
+
+/* 表格窄栏横向滚动 */
+.table-scroll { overflow-x: auto; max-width: 100%; }
+.table-scroll .block-table { min-width: max-content; }
+
+/* mermaid/chart fit-width */
+.mermaid-host svg, .chart-host svg { max-width: 100%; height: auto; background: white; }
+.mermaid-host code { white-space: pre-wrap; word-break: break-word; }
+.legend { font-size: 12px; color: #505a77; margin-right: 10px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: middle; }
+
+/* lightbox 全屏查看 */
+dialog#lightbox { display: flex; flex-direction: column; }
+#lightbox .lightbox-bar { display: flex; gap: 10px; align-items: center; padding: 10px 16px; color: white; }
+#lightbox .lightbox-bar span { flex: 1; font-size: 14px; }
+.lightbox-stage { flex: 1; overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; }
+.lightbox-content { transform-origin: center center; transition: none; max-width: 92vw; }
+.lightbox-content svg, .lightbox-content img { max-width: 92vw; max-height: 78vh; background: white; border-radius: 10px; display: block; }
+.lightbox-content iframe { width: 90vw; height: 78vh; background: white; border: none; border-radius: 10px; }
+
+dialog#lightbox { border: none; padding: 0; background: rgba(24, 28, 42, 0.92); max-width: none; max-height: none; width: 100vw; height: 100vh; }
+dialog#lightbox::backdrop { background: rgba(24, 28, 42, 0.92); }

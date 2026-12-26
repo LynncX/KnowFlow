@@ -105,6 +105,6 @@ export function bindPageSelection(container, getPage) {
   container.addEventListener('mouseup', () => {
     const text = String(getSelection?.() ?? '').trim();
     if (!text) return;
-    container.dispatchEvent(new CustomEvent('pageselection', { detail: { page: getPage(), text } }));
+    container.dispatchEvent(new CustomEvent('pageselection', { detail: { page: getPage(), text }, bubbles: true }));
   });
 }

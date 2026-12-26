@@ -133,7 +133,11 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
     try {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-      res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+      res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+      if (new URL(req.url, 'http://127.0.0.1').pathname === '/sandbox') {
+        // html 块沙箱宿主：允许自包含内联脚本，仍禁一切外部加载
+        res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:");
+      }
       if (!/^127\.0\.0\.1:\d+$/.test(req.headers.host ?? '') ||
           (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) ||
           req.headers['sec-fetch-site'] === 'cross-site') fail(403, '只接受同源本机请求。');
@@ -154,8 +158,18 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/practice.js': ['practice.js', 'text/javascript'],
         '/history.js': ['history.js', 'text/javascript'],
         '/app.js': ['app.js', 'text/javascript'],
-        '/style.css': ['style.css', 'text/css']
+        '/style.css': ['style.css', 'text/css'],
+        '/vendor/katex/katex.min.css': ['vendor/katex/katex.min.css', 'text/css'],
+        '/vendor/katex/katex.min.js': ['vendor/katex/katex.min.js', 'text/javascript'],
+        '/vendor/mermaid/mermaid.min.js': ['vendor/mermaid/mermaid.min.js', 'text/javascript'],
+        '/vendor/marked/marked.min.js': ['vendor/marked/marked.min.js', 'text/javascript'],
+        '/vendor/dompurify/purify.min.js': ['vendor/dompurify/purify.min.js', 'text/javascript'],
+        '/sandbox': ['sandbox.html', 'text/html']
       };
+      const font = /^\/vendor\/katex\/fonts\/[\w.-]+\.woff2$/.exec(p);
+      if (font && (method === 'GET' || method === 'HEAD')) {
+        return await serveFile(req, res, join(root, 'public', font[0]), 'font/woff2');
+      }
       if ((method === 'GET' || method === 'HEAD') && Object.hasOwn(assets, p)) {
         const [file, type] = assets[p];
         return await serveFile(req, res, join(root, 'public', file), type.startsWith('text/') ? type + '; charset=utf-8' : type);

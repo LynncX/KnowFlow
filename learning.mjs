@@ -1,4 +1,5 @@
 import { words, imageBlock, textBlock, checkPlan, checkQuiz } from './ai.mjs';
+import { blocksInstruction, checkBlocks, mathTextToHtml } from './components.mjs';
 import { searchMedia, pageText, frameText, pageImage, frameImage, transcript } from './media.mjs';
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
@@ -106,15 +107,44 @@ export async function learn(mode, data, { get, pathOf, history, complete, onQuiz
   }
   if (!sources.length) fail(422, '尚未获得可用的定位证据。请等待索引、补充字幕或启用图像输入。');
 
+  const components = mode === 'ask' && !textOnly && data.components !== false;
+  let validateReason = '';
   const validate = mode === 'plan' ? value => checkPlan(value, anchors)
     : mode === 'quiz' ? value => checkQuiz(value) ?? (words(value?.insufficient, 600) ? { insufficient: words(value.insufficient, 600) } : null)
-      : value => words(value?.answer, 8000) ? { answer: words(value.answer, 8000) } : null;
+      : value => {
+          const answer = words(value?.answer, 8000);
+          // 只要模型给了 answer，任何组件问题都只降级不整体失败
+          if (!answer) {
+            validateReason = Array.isArray(value?.blocks) || value?.answer !== undefined
+              ? '模型未输出有效的 answer 正文（组件无法替代 answer，请重试或换个问法）'
+              : '模型未按约定输出 answer 字段';
+            return null;
+          }
+          const record = { answer };
+          if (components) {
+            try {
+              const answerHtml = mathTextToHtml(answer);
+              if (answerHtml) record.answerHtml = answerHtml;
+              const blocks = checkBlocks(value, anchors, message => console.warn('[ask 组件] ' + message));
+              if (blocks) record.blocks = blocks;
+            } catch (error) {
+              // 组件管线任何意外异常只影响组件，answer 纯文本始终存活
+              console.warn('[ask 组件] 组件管线异常，已降级为纯文本：', error.message);
+            }
+          }
+          return record;
+        };
   function request(allowTools) {
     const parts = [textBlock(JSON.stringify(intro)), ...[...blocks.values()].flat()];
     const instruction = tasks[mode] + '视频无字幕时只依据画面或画面 OCR，不推测讲解。目录标题不是正文。过往记录只用于调整难度，不作为资料事实。' +
-      (planning ? '' : 'a1 是当前位置，其余为检索补充。') + (allowTools ? tools : '根据已有材料直接作答。');
-    return complete(instruction, images ? parts : parts.map(part => part.text).join('\n'),
-      value => allowTools && Array.isArray(value?.lookup) && value.lookup.length ? { lookup: value.lookup.slice(0, 3) } : validate(value));
+      (planning ? '' : 'a1 是当前位置，其余为检索补充。') + (allowTools ? tools : '根据已有材料直接作答。') + (components ? blocksInstruction : '');
+    return Promise.resolve(complete(instruction, images ? parts : parts.map(part => part.text).join('\n'),
+        value => allowTools && Array.isArray(value?.lookup) && value.lookup.length ? { lookup: value.lookup.slice(0, 3) } : validate(value),
+        { maxTokens: components ? 16000 : 3200 }))
+      .catch(error => {
+        if (validateReason) fail(error.status ?? 502, validateReason);
+        throw error;
+      });
   }
   let result = await request(true);
   if (result.lookup) {
@@ -132,6 +162,14 @@ export async function learn(mode, data, { get, pathOf, history, complete, onQuiz
       }
     }
     result = await request(false);
+  }
+  if (mode === 'ask' && Array.isArray(result.blocks)) {
+    const index = result.blocks.findIndex(block => block.kind === 'quiz');
+    if (index >= 0) {
+      const embedded = await history.add('quizzes', { name: current.name, ...position, questions: result.blocks[index].questions });
+      result.blocks[index] = { kind: 'quiz', quizId: embedded.uuid, count: embedded.questions.length };
+      result.embeddedQuiz = embedded;
+    }
   }
   if (mode === 'quiz' && onQuiz) return result.insufficient ? result : onQuiz(result.questions);
   if (result.insufficient) fail(422, result.insufficient);
