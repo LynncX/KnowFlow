@@ -691,7 +691,7 @@ function renderBlocks(q) {
         return '<div class="block-card html-block">' +
           '<div class="block-head">' + (block.title ? '<strong>' + esc(block.title) + '</strong>' : '') + btn('expand','⛶','outline') + '</div>' +
           '<iframe class="block-frame" data-expand="' + esc(block.title || '交互图形') + '" sandbox="allow-scripts" ' +
-          'referrerpolicy="no-referrer" src="/sandbox#' + encodeURIComponent(block.code) + '"></iframe></div>'
+          'style="height:' + (Number.isFinite(block.height) ? block.height : 480) + 'px" referrerpolicy="no-referrer" src="/sandbox#' + encodeURIComponent(block.code) + '"></iframe></div>'
       }
       return ''
     } catch (e) { console.warn('组件块渲染失败，已降级：', e.message); return '' }

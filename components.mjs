@@ -49,7 +49,7 @@ export const blocksInstruction = '回答默认结构化组织：先用一两句�
   '{"kind":"evidence","etype":"formula","latex":"LaTeX","refs":["a1"]} 或 {"kind":"evidence","etype":"image","image":"图片文件名","refs":["a1"]}（引用资料中已有的公式/插图）；' +
   '{"kind":"html","title":"标题","code":"纯 SVG 绘图代码（不超过 16KB，只画图不写交互）"}。' +
   '图一律用 diagram 块输出 mermaid 源码，不要写 ```mermaid 代码围栏。' +
-  'html 块允许自包含 <script>（运行在隔离沙箱），适合带滑块/按钮的交互图。图形代码务必从简：坐标轴用简单线条，数据点手工给定，总代码控制在 6KB 内。' +
+  'html 块允许自包含 <script>（运行在隔离沙箱），适合带滑块/按钮的交互图。图形代码务必从简：坐标轴用简单线条，数据点手工给定，总代码控制在 6KB 内。可通过 height 字段声明显示高度（像素，200-1200，默认 480；复杂图给足高度如 600-800，避免图形被裁切）。' +
   'html 块示例（零点可拖的根轨迹示意，滑块改 zero.cx 并重绘轨迹）：{"kind":"html","title":"根轨迹（拖动滑块移动零点）","code":"<svg viewBox=\'0 0 320 200\'><line x1=\'10\' y1=\'100\' x2=\'310\' y2=\'100\' stroke=\'#999\'/><line x1=\'160\' y1=\'10\' x2=\'160\' y2=\'190\' stroke=\'#999\'/><path id=\'loc\' d=\'M 240 100 C 260 60 260 140 240 100\' fill=\'none\' stroke=\'#14958a\' stroke-width=\'2\'/><circle id=\'z\' cx=\'120\' cy=\'100\' r=\'5\' fill=\'#e8590c\'/><text x=\'126\' y=\'96\' font-size=\'11\'>零点</text></svg><input id=\'zx\' type=\'range\' min=\'20\' max=\'150\' value=\'120\' style=\'width:100%\'><script>const z=document.getElementById(\'z\'),loc=document.getElementById(\'loc\'),zx=document.getElementById(\'zx\');zx.addEventListener(\'input\',()=>{const x=+zx.value;z.setAttribute(\'cx\',x);const bend=x<160?160-x:0;loc.setAttribute(\'d\',\'M 240 100 C \'+(240+40)+\' \'+(100-bend-40)+\' \'+(240+40)+\' \'+(100+bend+40)+\' 240 100\')});</script>"}。' +
   '不合格的块会被整体丢弃，answer 必须始终独立成立。';
 
@@ -170,7 +170,11 @@ function checkHtml(raw) {
   if (/<iframe|<foreignObject/i.test(code)) { notes.push('含嵌套 iframe/foreignObject'); return { reject: notes }; }
   if (!/<svg|<canvas/.test(code)) { notes.push('缺少 svg/canvas 主体'); return { reject: notes }; }
   const title = words(raw.title, 200);
-  return { kind: 'html', ...(title ? { title } : {}), code, ...(notes.length ? { cleaned: notes } : {}) };
+  // 可选 height：模型按内容声明 iframe 高度，范围 200-1200px
+  let height = 480;
+  if (Number.isFinite(raw.height) && raw.height >= 200 && raw.height <= 1200) height = Math.round(raw.height);
+  else if (raw.height !== undefined) notes.push('height 不在 200-1200 范围，使用默认 480');
+  return { kind: 'html', ...(title ? { title } : {}), height, code, ...(notes.length ? { cleaned: notes } : {}) };
 }
 
 function checkBlock(raw, anchors) {
