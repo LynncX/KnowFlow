@@ -78,15 +78,19 @@ export async function overlayPageObjects(container, item, page, stillCurrent) {
       image.alt = title.textContent;
       image.src = '/api/media/' + item.id + '/mineru/' + encodeURIComponent(block.image);
       card.append(image);
+    }
+    if (block.kind === 'chart' || block.kind === 'equation') {
       const labGroup = document.createElement('div');
       labGroup.className = 'object-lab-group';
       const label = document.createElement('span');
-      label.textContent = '配套实验';
+      label.textContent = '活教材';
       const labButton = document.createElement('button');
       labButton.type = 'button';
       labButton.className = 'object-lab-btn';
       labButton.dataset.a = 'living-lab';
-      labButton.textContent = '根轨迹 · 独立示例';
+      labButton.dataset.target = JSON.stringify({ kind: block.kind === 'equation' ? 'formula' : 'figure',
+        ...(block.latex ? { text: block.latex } : {}), bbox: block.bbox });
+      labButton.textContent = '生成实验';
       // 不在 page-text 内绑定动作：由阅读器事件委托统一打开，避免换页后残留监听。
       labGroup.append(label, labButton);
       card.append(labGroup);

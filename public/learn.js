@@ -2,6 +2,7 @@ import { watchReviews } from './skill-reminders.js'
 import { bindPageSelection, overlayPageText, overlayPageObjects } from './page-text.js'
 import { createKnowledgeHub, getActiveLearnerId } from './knowledge-hub.js'
 import { mountRootLocus } from './root-locus.mjs'
+import { mountExperiment } from './experiment.mjs'
 let scanRequest = 0
 
 const $ = s => document.querySelector(s)
@@ -340,7 +341,7 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
     btn('awaken',ic('star',16),'quiet','唤起 AI 伴学') + '<section>' +
     (entry ? (pdf ? '<div class="pageTools">' + btn('prev','上一页','outline') +
       '<input id="number" aria-label="页码" type="number" min="1" max="' + entry.pages + '"> / ' + entry.pages +
-      btn('next','下一页','outline') + btn('zoom','放大','quiet') + btn('living-lab','✦ 活教材实验','outline','打开根轨迹教学实验') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
+      btn('next','下一页','outline') + btn('zoom','放大','quiet') + btn('living-lab','✦ 生成实验','outline','根据当前页生成专属交互实验') + btn('living-offline','离线示例 · 根轨迹','quiet') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
       '<div id="sheet"><div class="paper"><img id="scan" alt="PDF 当前页"><div id="match" hidden></div><div id="annotations" aria-hidden="true"></div></div></div>' :
       md ? '<div class="pageTools"><select id="md-section" aria-label="选择章节"></select><a id="original" target="_blank" rel="noopener">原文件 ↗</a></div><div id="md-sheet" class="md-sheet"><p class="blank">正在加载笔记…</p></div>' :
       '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div>') :
@@ -453,7 +454,7 @@ function showBubble({ page, text }) {
   const bubble = $('#selbubble')
   const short = text.length > 60 ? text.slice(0, 60) + '…' : text
   bubble.innerHTML = '<strong>' + esc(short) + '</strong><div class="flex">' +
-    btn('sel-explain','✨ 解释','primary') + btn('sel-quiz','🎯 考考我','outline') + btn('sel-ask','💬 提问','outline') + '</div>'
+    btn('sel-explain','✨ 解释','primary') + btn('sel-quiz','🎯 考考我','outline') + btn('sel-experiment','生成实验','outline') + btn('sel-ask','💬 提问','outline') + '</div>'
   bubble.hidden = false
   const range = getSelection?.()?.rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : null
   const rect = bubble.getBoundingClientRect()
@@ -467,7 +468,9 @@ function showBubble({ page, text }) {
   bubble.onclick = e => {
     const action = e.target.closest('[data-a]')?.dataset.a
     if (!action) return
+    const bubbleButton = e.target.closest('[data-a]')
     hideBubble()
+    if (action === 'sel-experiment') { openLivingLab(bubbleButton, { kind: 'selection', text: text.slice(0, 2000) }, '划选文本'); return }
     const quoted = '（第' + page + '页选区）「' + text + '」'
     const wake = () => { if ($('#viewer').dataset.companion === 'hide') setCompanion('float') }
     if (action === 'sel-explain') { wake(); ask(false, '请解释这段内容，用我当前的进度能听懂的话：' + quoted) }
@@ -486,9 +489,60 @@ function hideBubble() {
   if (bubble) bubble.hidden = true
 }
 
-// Living Textbook (A2): focused experiment overlay anchored to the reader, never a chat message.
-// Keeps the underlying reader DOM intact so page, zoom and scroll survive close/Esc.
+// Living Textbook: model-generated object experiments + an explicitly labelled offline root-locus demo.
+// Generated HTML is only ever mounted via mountExperiment's sandboxed /sandbox iframe.
+const LAB_CACHE_PREFIX = 'knowflow-lab-cache:v1:'
 let labSession = null
+
+function currentLabLearner() {
+  try { return (localStorage.getItem('knowflow-learner') || 'me').slice(0, 40) } catch { return 'me' }
+}
+function fingerprintTarget(target) {
+  const source = JSON.stringify({ bbox: target.bbox?.map(n => Number(n.toFixed(4))) || null, text: (target.text || '').replace(/\s+/g, ' ').trim().slice(0, 400) })
+  let hash = 2166136261
+  for (let i = 0; i < source.length; i++) hash = Math.imul(hash ^ source.charCodeAt(i), 16777619)
+  return (hash >>> 0).toString(16).padStart(8, '0')
+}
+function labCacheKey(snapshot) {
+  return [LAB_CACHE_PREFIX, snapshot.learner, snapshot.id, snapshot.page, snapshot.target.kind, fingerprintTarget(snapshot.target)].join(':')
+}
+function isDisplayExperiment(value) {
+  if (!value || typeof value !== 'object') return false
+  if (![value.title, value.task, value.assumptions].every(x => typeof x === 'string' && x.trim())) return false
+  const b = value.block
+  if (!b || b.type !== 'html' || typeof b.code !== 'string' || !b.code.trim() || b.code.length > 16384) return false
+  if (value.prediction !== undefined) {
+    const p = value.prediction
+    if (!p || typeof p.question !== 'string' || typeof p.explanation !== 'string' || !Array.isArray(p.options) ||
+        p.options.length < 2 || p.options.length > 4 || !Number.isInteger(p.correctIndex) || p.correctIndex < 0 || p.correctIndex >= p.options.length) return false
+  }
+  return true
+}
+function displayOnlyExperiment(value) {
+  const out = { title: value.title, task: value.task, assumptions: value.assumptions,
+    block: { type: 'html', title: value.block.title || value.title, code: value.block.code, height: value.block.height } }
+  if (value.prediction) out.prediction = { question: value.prediction.question, options: [...value.prediction.options],
+    correctIndex: value.prediction.correctIndex, explanation: value.prediction.explanation }
+  return out
+}
+function readLabCache(key) {
+  try {
+    const raw = localStorage.getItem(key)
+    if (!raw) return null
+    const value = JSON.parse(raw)
+    if (isDisplayExperiment(value)) return displayOnlyExperiment(value)
+    localStorage.removeItem(key) // 损坏缓存不阻塞临时体验
+  } catch {
+    try { localStorage.removeItem(key) } catch {}
+  }
+  return null
+}
+function writeLabCache(key, experiment) {
+  try { localStorage.setItem(key, JSON.stringify(displayOnlyExperiment(experiment))); return true }
+  catch { return false } // 超额仍可临时体验
+}
+window.addEventListener('storage', event => { if (event.key === 'knowflow-learner') closeLivingLab() })
+
 function ensureLabDialog() {
   let dialog = $('#living-lab')
   if (dialog) return dialog
@@ -496,54 +550,286 @@ function ensureLabDialog() {
   dialog.id = 'living-lab'
   dialog.className = 'll-dialog'
   dialog.setAttribute('aria-labelledby', 'll-title')
-  dialog.innerHTML = '<div class="ll-shell">' +
-    '<header class="ll-top"><div><div class="ll-eyebrow">LIVING TEXTBOOK · 活教材</div><h2 id="ll-title">让根轨迹图动起来</h2></div>' +
-    '<div class="ll-top-actions"><span class="ll-disclaimer">示例参数，非原图重建</span><button type="button" class="ll-close" data-a="lab-close" aria-label="关闭实验">×</button></div></header>' +
-    '<div class="ll-body"><div class="ll-context"><div class="ll-context-label">对照原位置 · <span class="ll-page-label"></span></div>' +
-    '<div class="ll-source-frame"><img class="ll-source-img" alt="教材原图对照"></div>' +
-    '<div class="ll-equation"><small>本实验的独立教学模型</small><div class="ll-g">G(s) = K / [s(s + 2)]</div><div class="ll-char">单位负反馈 → s² + 2s + K = 0</div></div>' +
-    '<p class="ll-note">这是确定性的教学示例，不声称复刻或还原教材原图参数。教材原图保留在左侧供你对照。</p></div>' +
-    '<section class="ll-stage"><div class="ll-predict"><div class="ll-step-tag">第 1 步 · 先预测</div><h3>K 从 0.5 增到 2，两个实根会怎样？</h3>' +
-    '<p class="ll-prompt-sub">先写下直觉，再用拖动验证。预测不会被写入掌握度。</p><div class="ll-options">' +
+  dialog.innerHTML = '<div class="ll-shell"><header class="ll-top"><div><div class="ll-eyebrow ll-header-kicker">LIVING TEXTBOOK · 活教材</div><h2 id="ll-title"></h2></div>' +
+    '<div class="ll-top-actions"><span class="ll-disclaimer"></span><button type="button" class="ll-close" data-a="lab-close" aria-label="关闭实验">×</button></div></header>' +
+    '<div class="ll-body"><div class="ll-context"><div class="ll-context-label">教材对象对照</div><div class="ll-source-frame"><img class="ll-source-img" alt="教材原图对照"></div>' +
+    '<p class="ll-target-excerpt"></p><div class="ll-equation"><small></small><div class="ll-g"></div><div class="ll-char"></div></div><p class="ll-note"></p></div>' +
+    '<section class="ll-stage"></section></div></div>'
+  document.body.append(dialog)
+  dialog.addEventListener('close', () => closeLivingLab())
+  return dialog
+}
+
+function prepareLabSession(sourceButton, mode) {
+  closeLivingLab()
+  if (!$('#viewer')?.open || !current?.page) return null
+  const dialog = ensureLabDialog()
+  const sheet = $('#sheet')
+  labSession = { mode, invoker: sourceButton, scroll: sheet?.scrollTop ?? 0, zoom: sheet?.classList.contains('zoom'),
+    cleanup: null, controller: null, reqToken: 0, answered: false }
+  if (!dialog.open) dialog.showModal()
+  dialog.querySelector('.ll-close')?.focus()
+  dialog.dataset.outcome = ''
+  dialog.dataset.mode = mode
+  return { session: labSession, dialog }
+}
+
+function fillContext(session, { label, image, excerpt, equation }) {
+  const dialog = $('#living-lab')
+  dialog.querySelector('.ll-context-label').textContent = label
+  const img = dialog.querySelector('.ll-source-img')
+  img.src = image || ''
+  img.hidden = !image
+  const excerptNode = dialog.querySelector('.ll-target-excerpt')
+  excerptNode.textContent = excerpt || ''
+  excerptNode.hidden = !excerpt
+  const eq = dialog.querySelector('.ll-equation')
+  eq.hidden = !equation
+  if (!equation) { eq.querySelector('small').textContent = ''; eq.querySelector('.ll-g').textContent = ''; eq.querySelector('.ll-char').textContent = '' }
+  if (equation) {
+    eq.querySelector('small').textContent = equation[0]
+    eq.querySelector('.ll-g').textContent = equation[1]
+    eq.querySelector('.ll-char').textContent = equation[2]
+  }
+  dialog.querySelector('.ll-note').textContent = session.mode === 'offline'
+    ? '离线确定性示例：根轨迹参数由程序固定，不读取教材、不调用模型，也不声称复刻教材原图。'
+    : '生成范围：仅当前目标对象与本页证据（纯文字模式下不发送图像），不发送整本书。所有生成代码只在隔离沙箱内运行。'
+}
+
+function openLivingLab(sourceButton, explicitTarget, explicitLabel) {
+  const ready = prepareLabSession(sourceButton, 'generate')
+  if (!ready) return
+  const { session, dialog } = ready
+  let target = explicitTarget ? structuredClone(explicitTarget) : { kind: 'page' }
+  if (!explicitTarget && sourceButton?.dataset?.target) {
+    try { target = JSON.parse(sourceButton.dataset.target) } catch {}
+  }
+  const card = sourceButton?.closest?.('.object-card')
+  const pageLabel = '第 ' + current.page + ' 页'
+  const targetLabels = { figure: '插图对象', formula: '公式对象', selection: '划选文本', page: '当前页' }
+  const label = explicitLabel || (target.kind === 'page' ? pageLabel : pageLabel + ' · ' + (targetLabels[target.kind] || '教材对象'))
+  const summary = target.text ? target.text.slice(0, 160) : label
+  const learner = currentLabLearner()
+  session.snapshot = { id: current.id, name: item(current.id)?.name || '', page: current.page, learner,
+    target, label, sourceImage: card?.querySelector('img')?.src || $('#scan')?.src || '', cacheKey: '' }
+  session.cacheKey = labCacheKey(session.snapshot)
+  dialog.dataset.kind = target.kind
+  dialog.dataset.learner = learner
+  dialog.querySelector('.ll-header-kicker').textContent = 'LIVING TEXTBOOK · 生成专属实验'
+  dialog.querySelector('#ll-title').textContent = '把教材对象变成可操作的实验'
+  dialog.querySelector('.ll-disclaimer').textContent = 'AI 生成 · 沙箱执行'
+  fillContext(session, { label: item(current.id)?.name + ' · ' + label, image: session.snapshot.sourceImage,
+    excerpt: target.text ? '目标摘要：' + target.text.slice(0, 260) : '目标摘要：' + summary,
+    equation: null })
+  const cached = readLabCache(session.cacheKey)
+  if (cached) renderCachedChoice(cached)
+  else requestExperiment(false)
+}
+
+function openCachedExperiment() {
+  const session = labSession
+  if (!session || session.mode !== 'generate') return
+  const cached = readLabCache(session.cacheKey) || session.experiment
+  if (!cached) return requestExperiment(false)
+  session.experiment = cached
+  renderGenericResult(true)
+}
+
+function renderCachedChoice(cached) {
+  const session = labSession
+  if (!session) return
+  session.experiment = cached
+  const stage = $('#living-lab .ll-stage')
+  stage.innerHTML = '<div class="ll-cache-card"><div class="ll-step-tag">本机已保存 · 未发起模型请求</div><h3 class="ll-cache-title"></h3>' +
+    '<p class="ll-cache-summary"></p><p class="ll-cache-scope">缓存按版本、档案、资料、页码与对象指纹隔离；模型配置与图片不会写入缓存。</p>' +
+    '<div class="ll-cache-actions"><button type="button" class="primary" data-a="lab-use-cache">打开已有实验</button>' +
+    '<button type="button" data-a="lab-regenerate">重新生成</button><button type="button" class="danger" data-a="lab-delete-cache">删除</button></div></div>'
+  stage.querySelector('.ll-cache-title').textContent = cached.title
+  stage.querySelector('.ll-cache-summary').textContent = cached.task
+  stage.querySelector('[data-a="lab-use-cache"]').focus()
+}
+
+function setLabBanner(text = '', kind = '') {
+  const banner = $('#living-lab .ll-live-banner')
+  if (!banner) return
+  banner.hidden = !text
+  banner.className = 'll-live-banner ' + kind
+  banner.textContent = text
+}
+
+async function requestExperiment(regenerate) {
+  const session = labSession
+  if (!session || session.mode !== 'generate' || !$('#living-lab')?.open) return
+  session.abortController?.abort()
+  const controller = new AbortController()
+  session.abortController = controller
+  const token = ++session.reqToken
+  const snapshot = session.snapshot
+  const hasOld = Boolean(regenerate && session.experiment && $('#living-lab .ll-gen-title'))
+  if (!hasOld) {
+    session.cleanup?.()
+    session.cleanup = null
+    session.expCleanup = null
+    renderExperimentLoading()
+  } else setLabBanner('正在重新生成…旧实验已保留，直到新版本生成成功。', 'busy')
+  try {
+    const response = await fetch('/api/experiment', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      body: JSON.stringify({ id: snapshot.id, page: snapshot.page, target: snapshot.target, provider: provider(),
+        textOnly: Boolean(prefs.textOnly || $('#textOnly')?.checked) }) })
+    const data = await response.json().catch(() => ({}))
+    if (!response.ok) throw new Error(data.error || ('HTTP ' + response.status))
+    // 关闭/换页/重试/切档后的过期响应一律丢弃。
+    if (labSession !== session || token !== session.reqToken || !$('#living-lab')?.open) return
+    if (currentLabLearner() !== snapshot.learner) { closeLivingLab(); return }
+    if (!data || data.insufficient || !isDisplayExperiment(data)) throw new Error(data.insufficient ? '证据不足：' + data.insufficient : '模型未返回可安全挂载的实验，未使用离线示例替代。')
+    if (session.cleanup) { session.cleanup(); session.cleanup = null }
+    session.expCleanup = null
+    session.experiment = displayOnlyExperiment(data)
+    const saved = writeLabCache(session.cacheKey, session.experiment)
+    session.cacheNotice = saved ? '' : '浏览器本地存储不可用或已满，本次仍可正常体验，但不会持久缓存。'
+    renderGenericResult(false)
+  } catch (error) {
+    if (controller.signal.aborted || labSession !== session || token !== session.reqToken) return
+    if (currentLabLearner() !== snapshot.learner) { closeLivingLab(); return }
+    if (hasOld) {
+      setLabBanner('重新生成失败，旧实验与旧缓存已保留：' + error.message, 'error')
+      const retry = document.createElement('button')
+      retry.type = 'button'; retry.dataset.a = 'lab-regenerate'; retry.textContent = '重试重新生成'
+      retry.style.marginLeft = '8px'; setLabBannerActions(retry)
+    } else {
+      renderExperimentError(error.message)
+    }
+  }
+}
+
+function setLabBannerActions(button) {
+  const banner = $('#living-lab .ll-live-banner')
+  if (banner) { banner.append(' ', button); button.focus() }
+}
+function renderExperimentLoading() {
+  const stage = $('#living-lab .ll-stage')
+  stage.innerHTML = '<div class="ll-loading"><div class="ll-step-tag">正在生成</div><h3>AI 正在理解当前教材对象…</h3>' +
+    '<p>只发送当前目标与第 <span class="ll-num"></span> 页证据；模型参数或证据不足时会在本窗口提示，不会回退成无关示例。</p></div>'
+  stage.querySelector('.ll-num').textContent = labSession?.snapshot?.page || ''
+}
+function renderExperimentError(message) {
+  const stage = $('#living-lab .ll-stage')
+  stage.innerHTML = '<div class="ll-error-card"><div class="ll-step-tag">生成未完成</div><h3>暂时无法生成这个实验</h3><p class="ll-error-text"></p>' +
+    '<div class="ll-cache-actions"><button type="button" class="primary" data-a="lab-retry">重试生成</button><button type="button" data-a="lab-delete-cache">清除本地缓存</button></div></div>'
+  stage.querySelector('.ll-error-text').textContent = message
+  stage.querySelector('[data-a="lab-retry"]').focus()
+}
+
+function renderGenericResult(fromCache) {
+  const session = labSession
+  if (!session?.experiment) return
+  session.expCleanup?.()
+  session.expCleanup = null
+  session.cleanup = null
+  session.answered = false
+  const exp = session.experiment
+  const stage = $('#living-lab .ll-stage')
+  stage.innerHTML = '<div class="ll-gen-toolbar"><span class="ll-origin-tag"></span><div class="ll-gen-actions">' +
+    '<button type="button" data-a="lab-regenerate">重新生成</button><button type="button" class="danger" data-a="lab-delete-cache">删除缓存</button></div></div>' +
+    '<div class="ll-task-card"><div class="ll-step-tag">学习任务</div><h3 class="ll-gen-title"></h3><p class="ll-gen-task"></p>' +
+    '<p class="ll-gen-assumptions"><b>示例假设：</b><span></span></p></div><div class="ll-live-banner" role="status" hidden></div>' +
+    '<div class="ll-prediction-box"></div><div class="ll-exp-area" hidden><div class="ll-step-tag">动手验证</div><div class="ll-generated-host"></div></div>'
+  stage.querySelector('.ll-origin-tag').textContent = fromCache ? '来自本机缓存 · 未请求模型' : '刚刚生成 · 已通过安全校验'
+  stage.querySelector('.ll-gen-title').textContent = exp.title
+  stage.querySelector('.ll-gen-task').textContent = exp.task
+  stage.querySelector('.ll-gen-assumptions span').textContent = exp.assumptions
+  const banner = stage.querySelector('.ll-live-banner')
+  if (session.cacheNotice) { banner.hidden = false; banner.className = 'll-live-banner'; banner.textContent = session.cacheNotice }
+  const predBox = stage.querySelector('.ll-prediction-box')
+  if (!exp.prediction) {
+    predBox.hidden = true
+    mountGenericIframe()
+  } else {
+    const p = exp.prediction
+    predBox.innerHTML = '<div class="ll-predict-card"><div class="ll-step-tag">先预测（可选）</div><h3 class="ll-pred-q"></h3>' +
+      '<div class="ll-gen-options"></div><button type="button" class="ll-skip" data-a="gen-skip">跳过预测，直接做实验 →</button>' +
+      '<div class="ll-gen-explain" hidden></div></div>'
+    predBox.querySelector('.ll-pred-q').textContent = p.question
+    const list = predBox.querySelector('.ll-gen-options')
+    p.options.forEach((option, index) => {
+      const button = document.createElement('button')
+      button.type = 'button'; button.className = 'll-gen-option'; button.dataset.a = 'gen-predict'; button.dataset.index = String(index)
+      button.textContent = option; list.append(button)
+    })
+  }
+}
+
+function chooseExperimentPrediction(index) {
+  const session = labSession, p = session?.experiment?.prediction
+  if (!session || !p || session.answered || !Number.isInteger(index) || index < 0 || index >= p.options.length) return
+  session.answered = index
+  const correct = index === p.correctIndex
+  const dialog = $('#living-lab')
+  dialog.dataset.outcome = correct ? 'correct' : 'incorrect'
+  dialog.querySelectorAll('.ll-gen-option').forEach((node, i) => { node.disabled = true; if (i === p.correctIndex) node.classList.add('right'); else if (i === index) node.classList.add('picked-wrong') })
+  const detail = dialog.querySelector('.ll-gen-explain')
+  detail.hidden = false
+  detail.className = 'll-gen-explain ' + (correct ? 'good' : 'wrong')
+  detail.textContent = (correct ? '预测正确。' : '预测不正确，正确选项是「' + p.options[p.correctIndex] + '」。') + p.explanation
+  mountGenericIframe()
+}
+function skipExperimentPrediction() {
+  const session = labSession, p = session?.experiment?.prediction
+  if (!session || !p || session.answered) return
+  session.answered = 'skip'
+  const detail = $('#living-lab .ll-gen-explain')
+  detail.hidden = false; detail.className = 'll-gen-explain'; detail.textContent = '已跳过预测，可直接操作实验观察现象。'
+  mountGenericIframe()
+}
+function mountGenericIframe() {
+  const session = labSession
+  if (!session || session.expCleanup || !session.experiment) return
+  const area = $('#living-lab .ll-exp-area')
+  area.hidden = false
+  session.expCleanup = mountExperiment(area.querySelector('.ll-generated-host'), session.experiment)
+  session.cleanup = session.expCleanup
+}
+
+function deleteLabCache() {
+  const session = labSession
+  if (!session || session.mode !== 'generate') return
+  try { localStorage.removeItem(session.cacheKey) } catch {}
+  session.cleanup?.(); session.cleanup = null; session.expCleanup = null
+  session.experiment = null
+  renderExperimentError('本地缓存已删除。点击“重试生成”可生成一个新实验；在再次生成前不会自动发起请求。')
+}
+
+// 明确隔离的离线示例分支：保留旧版数值与交互断言，但绝不会在生成失败时冒充模型结果。
+function openOfflineLab(sourceButton) {
+  const ready = prepareLabSession(sourceButton, 'offline')
+  if (!ready) return
+  const { session, dialog } = ready
+  session.maxK = 0.5
+  dialog.querySelector('.ll-header-kicker').textContent = 'LIVING TEXTBOOK · 离线示例'
+  dialog.querySelector('#ll-title').textContent = '离线示例 · 根轨迹实验'
+  dialog.querySelector('.ll-disclaimer').textContent = '离线示例 · 非原图重建'
+  fillContext(session, { label: '独立教学模型（不读取教材、不请求模型）', image: $('#scan')?.src || '', excerpt: '',
+    equation: ['固定教学模型', 'G(s) = K / [s(s + 2)]', '单位负反馈 → s² + 2s + K = 0'] })
+  const stage = dialog.querySelector('.ll-stage')
+  stage.innerHTML = '<div class="ll-predict"><div class="ll-step-tag">离线示例 · 第 1 步 · 先预测</div><h3>K 从 0.5 增到 2，两个实根会怎样？</h3>' +
+    '<p class="ll-prompt-sub">固定模型 G(s)=K/[s(s+2)] 的离线练习，不进入教材实验缓存。</p><div class="ll-options">' +
     '<button type="button" class="ll-option" data-a="lab-predict:real"><b>仍是两个实根</b><span>两个根一直留在实轴上</span></button>' +
     '<button type="button" class="ll-option" data-a="lab-predict:complex"><b>变为共轭复根</b><span>先靠近，再离开实轴成对出现</span></button>' +
     '<button type="button" class="ll-option" data-a="lab-predict:unsure"><b>不确定</b><span>保留判断，直接观察现象</span></button></div>' +
     '<button type="button" class="ll-skip" data-a="lab-skip">跳过预测，直接实验 →</button></div>' +
     '<div class="ll-lab-view" hidden><div class="ll-step-tag">第 2 步 · 再拖动验证</div><div class="ll-feedback" role="status"></div>' +
     '<div class="ll-mission"><div><b>观察任务：把 K 拖过 1</b><span class="ll-mission-state">当前未跨过临界点</span></div><div class="ll-mission-actions"><button type="button" data-a="lab-k" data-k="0.5">回到 0.5</button><button type="button" class="primary" data-a="lab-k" data-k="2">停在 K=2 验证</button></div></div>' +
-    '<div class="ll-root-host"></div><div class="ll-takeaway"><b>判断钥匙 · 判别式 Δ = 4 − 4K</b><span>K &lt; 1：两个实根</span><span>K = 1：在 s = −1 汇合成重根</span><span>K &gt; 1：分为 −1 ± i√(K−1)</span></div></div></section></div></div>'
-  document.body.append(dialog)
-  dialog.addEventListener('close', () => closeLivingLab())
-  return dialog
-}
-function openLivingLab(sourceButton) {
-  closeLivingLab()
-  if (!$('#viewer')?.open || !current?.page) return
-  const dialog = ensureLabDialog()
-  const card = sourceButton?.closest?.('.object-card')
-  const figure = card?.querySelector('img')?.src || $('#scan')?.src || ''
-  const sheet = $('#sheet')
-  labSession = { cleanup: null, invoker: sourceButton, scroll: sheet?.scrollTop ?? 0,
-    zoom: sheet?.classList.contains('zoom'), maxK: 0.5 }
-  dialog.dataset.outcome = ''
-  dialog.querySelector('.ll-page-label').textContent = '第 ' + current.page + ' 页' + (card ? ' · 选中插图' : ' · 阅读器工具区')
-  const img = dialog.querySelector('.ll-source-img')
-  img.src = figure
-  img.hidden = !figure
-  dialog.querySelector('.ll-predict').hidden = false
-  dialog.querySelector('.ll-lab-view').hidden = true
-  dialog.querySelector('.ll-root-host').replaceChildren()
-  if (!dialog.open) dialog.showModal()
-  dialog.querySelector('.ll-option')?.focus()
+    '<div class="ll-root-host"></div><div class="ll-takeaway"><b>判断钥匙 · 判别式 Δ = 4 − 4K</b><span>K &lt; 1：两个实根</span><span>K = 1：在 s = −1 汇合成重根</span><span>K &gt; 1：分为 −1 ± i√(K−1)</span></div></div>'
+  stage.querySelector('.ll-option')?.focus()
 }
 function startLabExperiment(choice) {
-  if (!labSession || !$('#living-lab')?.open) return
+  if (!labSession || labSession.mode !== 'offline' || !$('#living-lab')?.open) return
   const dialog = $('#living-lab')
   const labels = { real: '仍是两个实根', complex: '变为共轭复根', unsure: '不确定', skip: '已跳过预测' }
   const feedback = {
     complex: ['good', '预测正确：K = 0.5 时 Δ > 0，仍是两个实根；K = 2 时 Δ < 0，根离开实轴变成 −1 ± i。现在亲手拖过 K = 1 看它们如何汇合。'],
-    real: ['wrong', '你的预测是“仍是两个实根”。先别急着看结论：从 K = 0.5 慢慢拖过 1，观察两个绿点靠近、重合，再继续分离。'],
-    unsure: ['neutral', '你选择了“不确定”。没关系，把 K 从 0.5 拖到 2：重点观察 K = 1 前后根的位置变化。'],
+    real: ['wrong', '你的预测是“仍是两个实根”。从 K = 0.5 慢慢拖过 1，观察两个绿点靠近、重合，再继续分离。'],
+    unsure: ['neutral', '你选择了“不确定”。把 K 从 0.5 拖到 2，重点观察 K = 1 前后根的位置变化。'],
     skip: ['neutral', '已跳过预测。直接把 K 从 0.5 拖过 1，再到 K = 2 检查根的实部和虚部。']
   }[choice] || ['neutral', labels.skip]
   dialog.dataset.outcome = choice
@@ -574,20 +860,24 @@ function closeLivingLab() {
   const session = labSession
   if (!session) return
   labSession = null
+  session.reqToken++
+  session.abortController?.abort()
   session.cleanup?.()
   const dialog = $('#living-lab')
   if (dialog) {
     if (dialog.open) dialog.close()
-    dialog.querySelector('.ll-root-host')?.replaceChildren()
+    dialog.querySelector('.ll-stage')?.replaceChildren()
   }
   const sheet = $('#sheet')
   if (sheet && $('#viewer')?.open) {
     sheet.classList.toggle('zoom', session.zoom)
     sheet.scrollTop = session.scroll
   }
-  const target = session.invoker?.isConnected ? session.invoker : $('[data-a="living-lab"]')
+  const invokerUsable = session.invoker?.isConnected && !session.invoker.closest('[hidden]')
+  const target = invokerUsable ? session.invoker : $('.pageTools [data-a="living-lab"]') || $('[data-a="living-lab"]')
   target?.focus?.({ preventScroll: true })
 }
+
 document.addEventListener('click', e => {
   if (!$('#selbubble')?.hidden && !e.target.closest('#selbubble')) {
     // 拖拽划选结束也会派发 click（选区未折叠），这是显示气泡的来源，不能关
@@ -1130,7 +1420,14 @@ document.addEventListener('click', e => {
     case 'next': flip(current.page + 1); break
     case 'zoom': button.textContent = $('#sheet').classList.toggle('zoom') ? '适宽' : '放大'; break
     case 'living-lab': openLivingLab(button); break
+    case 'living-offline': openOfflineLab(button); break
     case 'lab-close': closeLivingLab(); break
+    case 'lab-use-cache': openCachedExperiment(); break
+    case 'lab-regenerate': requestExperiment(true); break
+    case 'lab-retry': requestExperiment(false); break
+    case 'lab-delete-cache': deleteLabCache(); break
+    case 'gen-predict': chooseExperimentPrediction(Number(button.dataset.index)); break
+    case 'gen-skip': skipExperimentPrediction(); break
     case 'lab-skip': startLabExperiment('skip'); break
     case 'lab-predict': startLabExperiment(id); break
     case 'lab-k': setLabK(Number(button.dataset.k)); break
