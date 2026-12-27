@@ -37,10 +37,14 @@ article button{margin:8px 8px 8px 0}
 .error{color:#ac3345}
 #viewer{width:98vw;height:98dvh;max-height:98dvh;border-radius:14px}
 #viewer .heading p{margin:5px 0}
-.reader{display:grid;grid-template-columns:minmax(0,1.75fr) minmax(330px,1fr);gap:18px;position:relative}
+.reader{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,var(--companion-w,34%));gap:18px;position:relative}
 /* AI 伴学三态：hide 沉浸（PDF 占满）/ float 浮层（覆盖 PDF 右侧）/ dock 分栏 */
 #viewer[data-companion=hide] .reader{grid-template-columns:minmax(0,1fr)}
 #viewer[data-companion=hide] .companion{display:none}
+#cw-handle{display:none}
+#viewer:not([data-companion=hide]):not([data-companion=float]) #cw-handle{display:block;position:absolute;top:0;bottom:0;right:var(--companion-w,34%);width:12px;cursor:col-resize;z-index:7}
+#viewer:not([data-companion=hide]):not([data-companion=float]) #cw-handle::before{content:'';position:absolute;inset:4px 4px;width:4px;border-radius:2px;background:#d9dcf0}
+#viewer:not([data-companion=hide]):not([data-companion=float]) #cw-handle:hover::before{background:var(--blue)}
 #viewer[data-companion=float] .reader{grid-template-columns:minmax(0,1fr)}
 #viewer[data-companion=float] .companion{position:absolute;right:8px;top:8px;bottom:8px;width:min(430px,72%);z-index:5;background:rgba(245,246,253,.97);box-shadow:0 8px 32px rgba(20,30,80,.25);backdrop-filter:blur(3px)}
 [data-a=awaken]{display:none;position:absolute;right:12px;top:12px;z-index:6;background:#fff;box-shadow:0 2px 10px rgba(20,30,80,.25)}

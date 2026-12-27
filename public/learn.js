@@ -23,7 +23,8 @@ const paths = {
  chart:'M5 20v-7m7 7V4m7 16V9',
  layers:'M2 8l10-5 10 5-10 5z M2 12l10 5 10-5M2 16l10 5 10-5',
  settings:'M4 7h4m5 0h7M4 17h8m5 0h3M13 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
- more:'M5 12h.5m6.5 0h.5m6.5 0h.5'
+ more:'M5 12h.5m6.5 0h.5m6.5 0h.5',
+ layout:'M3 4h18v16H3z M9 4v16'
 }
 function ic(name,size=19,fill=false){
  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="${fill?'currentColor':'none'}" stroke="currentColor" stroke-width="${name==='more'?3:1.8}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`
@@ -327,10 +328,28 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
       '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div>') :
       '<p>原资料已删除，答题记录仍可查看。</p>') +
     (current.step ? '<div class="hint"><strong>' + esc(anchor.title) + '</strong><p>' + esc(anchor.reason || anchor.text || '') + '</p></div>' : '') +
-    '</section><section class="companion"><div id="tabs" class="tabs"></div><div id="content"></div></section></div>' +
+    '</section><div id="cw-handle" title="拖动调节宽度"></div><section class="companion"><div id="tabs" class="tabs"></div><div id="content"></div></section></div>' +
     '<div id="selbubble" hidden></div>'
   applyCompanion()
   if (!$('#viewer').open) $('#viewer').showModal()
+  if (prefs.companionW) $('#viewer').style.setProperty('--companion-w', prefs.companionW)
+  $('#cw-handle').onpointerdown = e => {
+    e.preventDefault()
+    const viewer = $('#viewer')
+    const move = ev => {
+      const rect = viewer.getBoundingClientRect()
+      const w = Math.min(Math.max(rect.right - ev.clientX, 300), rect.width * 0.7)
+      viewer.style.setProperty('--companion-w', Math.round(w) + 'px')
+    }
+    const up = () => {
+      removeEventListener('pointermove', move)
+      removeEventListener('pointerup', up)
+      prefs.companionW = viewer.style.getPropertyValue('--companion-w')
+      save()
+    }
+    addEventListener('pointermove', move)
+    addEventListener('pointerup', up)
+  }
   if (pdf && !$('#sheet').dataset.selectionBound) {
     $('#sheet').dataset.selectionBound = '1'
     bindPageSelection($('#sheet'), () => current.page)
