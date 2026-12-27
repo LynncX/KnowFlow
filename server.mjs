@@ -191,6 +191,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/demo.css': ['demo.css', 'text/css'],
         '/demo.js': ['demo.js', 'text/javascript'],
         '/page-text.js': ['page-text.js', 'text/javascript'],
+        '/root-locus.mjs': ['root-locus.mjs', 'text/javascript'],
         '/mark.svg': ['mark.svg', 'image/svg+xml'],
         '/classic': ['index.html', 'text/html'],
         '/selection-sort.pdf': ['selection-sort.pdf', 'application/pdf'],

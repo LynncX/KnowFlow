@@ -1,6 +1,7 @@
 import { watchReviews } from './skill-reminders.js'
 import { bindPageSelection, overlayPageText, overlayPageObjects } from './page-text.js'
 import { createKnowledgeHub, getActiveLearnerId } from './knowledge-hub.js'
+import { mountRootLocus } from './root-locus.mjs'
 let scanRequest = 0
 
 const $ = s => document.querySelector(s)
@@ -339,7 +340,7 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
     btn('awaken',ic('star',16),'quiet','唤起 AI 伴学') + '<section>' +
     (entry ? (pdf ? '<div class="pageTools">' + btn('prev','上一页','outline') +
       '<input id="number" aria-label="页码" type="number" min="1" max="' + entry.pages + '"> / ' + entry.pages +
-      btn('next','下一页','outline') + btn('zoom','放大','quiet') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
+      btn('next','下一页','outline') + btn('zoom','放大','quiet') + btn('living-lab','✦ 活教材实验','outline','打开根轨迹教学实验') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
       '<div id="sheet"><div class="paper"><img id="scan" alt="PDF 当前页"><div id="match" hidden></div><div id="annotations" aria-hidden="true"></div></div></div>' :
       md ? '<div class="pageTools"><select id="md-section" aria-label="选择章节"></select><a id="original" target="_blank" rel="noopener">原文件 ↗</a></div><div id="md-sheet" class="md-sheet"><p class="blank">正在加载笔记…</p></div>' :
       '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div>') :
@@ -484,6 +485,109 @@ function hideBubble() {
   const bubble = $('#selbubble')
   if (bubble) bubble.hidden = true
 }
+
+// Living Textbook (A2): focused experiment overlay anchored to the reader, never a chat message.
+// Keeps the underlying reader DOM intact so page, zoom and scroll survive close/Esc.
+let labSession = null
+function ensureLabDialog() {
+  let dialog = $('#living-lab')
+  if (dialog) return dialog
+  dialog = document.createElement('dialog')
+  dialog.id = 'living-lab'
+  dialog.className = 'll-dialog'
+  dialog.setAttribute('aria-labelledby', 'll-title')
+  dialog.innerHTML = '<div class="ll-shell">' +
+    '<header class="ll-top"><div><div class="ll-eyebrow">LIVING TEXTBOOK · 活教材</div><h2 id="ll-title">让根轨迹图动起来</h2></div>' +
+    '<div class="ll-top-actions"><span class="ll-disclaimer">示例参数，非原图重建</span><button type="button" class="ll-close" data-a="lab-close" aria-label="关闭实验">×</button></div></header>' +
+    '<div class="ll-body"><div class="ll-context"><div class="ll-context-label">对照原位置 · <span class="ll-page-label"></span></div>' +
+    '<div class="ll-source-frame"><img class="ll-source-img" alt="教材原图对照"></div>' +
+    '<div class="ll-equation"><small>本实验的独立教学模型</small><div class="ll-g">G(s) = K / [s(s + 2)]</div><div class="ll-char">单位负反馈 → s² + 2s + K = 0</div></div>' +
+    '<p class="ll-note">这是确定性的教学示例，不声称复刻或还原教材原图参数。教材原图保留在左侧供你对照。</p></div>' +
+    '<section class="ll-stage"><div class="ll-predict"><div class="ll-step-tag">第 1 步 · 先预测</div><h3>K 从 0.5 增到 2，两个实根会怎样？</h3>' +
+    '<p class="ll-prompt-sub">先写下直觉，再用拖动验证。预测不会被写入掌握度。</p><div class="ll-options">' +
+    '<button type="button" class="ll-option" data-a="lab-predict:real"><b>仍是两个实根</b><span>两个根一直留在实轴上</span></button>' +
+    '<button type="button" class="ll-option" data-a="lab-predict:complex"><b>变为共轭复根</b><span>先靠近，再离开实轴成对出现</span></button>' +
+    '<button type="button" class="ll-option" data-a="lab-predict:unsure"><b>不确定</b><span>保留判断，直接观察现象</span></button></div>' +
+    '<button type="button" class="ll-skip" data-a="lab-skip">跳过预测，直接实验 →</button></div>' +
+    '<div class="ll-lab-view" hidden><div class="ll-step-tag">第 2 步 · 再拖动验证</div><div class="ll-feedback" role="status"></div>' +
+    '<div class="ll-mission"><div><b>观察任务：把 K 拖过 1</b><span class="ll-mission-state">当前未跨过临界点</span></div><div class="ll-mission-actions"><button type="button" data-a="lab-k" data-k="0.5">回到 0.5</button><button type="button" class="primary" data-a="lab-k" data-k="2">停在 K=2 验证</button></div></div>' +
+    '<div class="ll-root-host"></div><div class="ll-takeaway"><b>判断钥匙 · 判别式 Δ = 4 − 4K</b><span>K &lt; 1：两个实根</span><span>K = 1：在 s = −1 汇合成重根</span><span>K &gt; 1：分为 −1 ± i√(K−1)</span></div></div></section></div></div>'
+  document.body.append(dialog)
+  dialog.addEventListener('close', () => closeLivingLab())
+  return dialog
+}
+function openLivingLab(sourceButton) {
+  closeLivingLab()
+  if (!$('#viewer')?.open || !current?.page) return
+  const dialog = ensureLabDialog()
+  const card = sourceButton?.closest?.('.object-card')
+  const figure = card?.querySelector('img')?.src || $('#scan')?.src || ''
+  const sheet = $('#sheet')
+  labSession = { cleanup: null, invoker: sourceButton, scroll: sheet?.scrollTop ?? 0,
+    zoom: sheet?.classList.contains('zoom'), maxK: 0.5 }
+  dialog.dataset.outcome = ''
+  dialog.querySelector('.ll-page-label').textContent = '第 ' + current.page + ' 页' + (card ? ' · 选中插图' : ' · 阅读器工具区')
+  const img = dialog.querySelector('.ll-source-img')
+  img.src = figure
+  img.hidden = !figure
+  dialog.querySelector('.ll-predict').hidden = false
+  dialog.querySelector('.ll-lab-view').hidden = true
+  dialog.querySelector('.ll-root-host').replaceChildren()
+  if (!dialog.open) dialog.showModal()
+  dialog.querySelector('.ll-option')?.focus()
+}
+function startLabExperiment(choice) {
+  if (!labSession || !$('#living-lab')?.open) return
+  const dialog = $('#living-lab')
+  const labels = { real: '仍是两个实根', complex: '变为共轭复根', unsure: '不确定', skip: '已跳过预测' }
+  const feedback = {
+    complex: ['good', '预测正确：K = 0.5 时 Δ > 0，仍是两个实根；K = 2 时 Δ < 0，根离开实轴变成 −1 ± i。现在亲手拖过 K = 1 看它们如何汇合。'],
+    real: ['wrong', '你的预测是“仍是两个实根”。先别急着看结论：从 K = 0.5 慢慢拖过 1，观察两个绿点靠近、重合，再继续分离。'],
+    unsure: ['neutral', '你选择了“不确定”。没关系，把 K 从 0.5 拖到 2：重点观察 K = 1 前后根的位置变化。'],
+    skip: ['neutral', '已跳过预测。直接把 K 从 0.5 拖过 1，再到 K = 2 检查根的实部和虚部。']
+  }[choice] || ['neutral', labels.skip]
+  dialog.dataset.outcome = choice
+  dialog.querySelector('.ll-predict').hidden = true
+  dialog.querySelector('.ll-lab-view').hidden = false
+  const box = dialog.querySelector('.ll-feedback')
+  box.className = 'll-feedback ' + feedback[0]
+  box.textContent = '你的预测：' + labels[choice] + '。' + feedback[1]
+  const host = dialog.querySelector('.ll-root-host')
+  if (!labSession.cleanup) {
+    labSession.cleanup = mountRootLocus(host, { initialK: 0.5, onKChange(k) {
+      if (!labSession) return
+      labSession.maxK = Math.max(labSession.maxK, k)
+      const state = dialog.querySelector('.ll-mission-state')
+      state.textContent = labSession.maxK >= 1 ? '✓ 已越过 K=1（当前 K=' + k.toFixed(2) + '）' : '当前 K=' + k.toFixed(2) + '，继续向右拖'
+      state.classList.toggle('done', labSession.maxK >= 1)
+    } })
+  }
+  dialog.querySelector('[data-a="lab-k"][data-k="2"]')?.focus()
+}
+function setLabK(value) {
+  const slider = $('#living-lab .rlab-slider')
+  if (!slider) return
+  slider.value = String(value)
+  slider.dispatchEvent(new Event('input', { bubbles: true }))
+}
+function closeLivingLab() {
+  const session = labSession
+  if (!session) return
+  labSession = null
+  session.cleanup?.()
+  const dialog = $('#living-lab')
+  if (dialog) {
+    if (dialog.open) dialog.close()
+    dialog.querySelector('.ll-root-host')?.replaceChildren()
+  }
+  const sheet = $('#sheet')
+  if (sheet && $('#viewer')?.open) {
+    sheet.classList.toggle('zoom', session.zoom)
+    sheet.scrollTop = session.scroll
+  }
+  const target = session.invoker?.isConnected ? session.invoker : $('[data-a="living-lab"]')
+  target?.focus?.({ preventScroll: true })
+}
 document.addEventListener('click', e => {
   if (!$('#selbubble')?.hidden && !e.target.closest('#selbubble')) {
     // 拖拽划选结束也会派发 click（选区未折叠），这是显示气泡的来源，不能关
@@ -520,6 +624,7 @@ function setCompanion(state) {
   applyCompanion()
 }
 function flip(page, bbox) {
+  closeLivingLab()
   const max = item(current.id).pages
   if (!Number.isInteger(page) || page < 1 || page > max) page = current.page
   current.page = page
@@ -1024,6 +1129,11 @@ document.addEventListener('click', e => {
     case 'prev': flip(current.page - 1); break
     case 'next': flip(current.page + 1); break
     case 'zoom': button.textContent = $('#sheet').classList.toggle('zoom') ? '适宽' : '放大'; break
+    case 'living-lab': openLivingLab(button); break
+    case 'lab-close': closeLivingLab(); break
+    case 'lab-skip': startLabExperiment('skip'); break
+    case 'lab-predict': startLabExperiment(id); break
+    case 'lab-k': setLabK(Number(button.dataset.k)); break
     case 'none': case 'all':
       selected = new Set(action === 'all' ? visible().map(i => i.id) : [])
       rememberSelection()
@@ -1066,6 +1176,7 @@ document.addEventListener('click', e => {
   }
 })
 $('#viewer').onclose = () => {
+  closeLivingLab()
   $('#media')?.pause()
   $('#viewer').replaceChildren()
   current = activeQuiz = undefined

@@ -50,6 +50,8 @@ export async function overlayPageText(container, item, page, stillCurrent) {
 const KIND_LABELS = { equation: '公式', chart: '插图', table: '表格' };
 
 export async function overlayPageObjects(container, item, page, stillCurrent) {
+  // 翻页开始时立即移除上一页热区，避免新页图片加载前点到旧对象。
+  container.querySelectorAll(':scope > .page-objects').forEach(old => old.remove());
   const data = await fetch('/api/media/' + item.id + '/objects?n=' + page).then(r => {
     if (!r.ok) throw new Error('增强层加载失败 ' + r.status);
     return r.json();
@@ -76,6 +78,18 @@ export async function overlayPageObjects(container, item, page, stillCurrent) {
       image.alt = title.textContent;
       image.src = '/api/media/' + item.id + '/mineru/' + encodeURIComponent(block.image);
       card.append(image);
+      const labGroup = document.createElement('div');
+      labGroup.className = 'object-lab-group';
+      const label = document.createElement('span');
+      label.textContent = '配套实验';
+      const labButton = document.createElement('button');
+      labButton.type = 'button';
+      labButton.className = 'object-lab-btn';
+      labButton.dataset.a = 'living-lab';
+      labButton.textContent = '根轨迹 · 独立示例';
+      // 不在 page-text 内绑定动作：由阅读器事件委托统一打开，避免换页后残留监听。
+      labGroup.append(label, labButton);
+      card.append(labGroup);
     }
     card.style.left = Math.min(x1 * 100, 60) + '%';
     card.style.top = (y2 * 100 + 1.5) + '%';
@@ -104,7 +118,7 @@ export async function overlayPageObjects(container, item, page, stillCurrent) {
 }
 // Esc 关闭打开中的对象卡；模块级只注册一次。
 document.addEventListener('keydown', event => {
-  if (event.key !== 'Escape') return;
+  if (event.key !== 'Escape' || document.querySelector('#living-lab')?.open) return;
   for (const card of document.querySelectorAll('.object-card')) card.hidden = true;
 });
 
