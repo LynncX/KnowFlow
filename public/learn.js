@@ -230,7 +230,7 @@ function records() {
     const attempts = historyData.attempts.filter(a => a.quizId === q.uuid)
     return '<article><small>' + date(q) + '</small><h3>' + esc(quizzes ? q.questions?.[0]?.prompt || q.insufficient : q.question) +
       '</h3>' + (quizzes ? attempts.map(a => btn('attempt:' + a.uuid,date(a) + ' · ' + a.score + '/' + a.total,'outline')).join('') +
-      (q.questions ? btn('record:' + q.uuid,attempts.length ? '再做一次' : '继续答题','primary') : '') : (renderBlocks(q) + '<p class="prose">' + (q.answerHtml || esc(q.answer)) + '</p>')) +
+      (q.questions ? btn('record:' + q.uuid,attempts.length ? '再做一次' : '继续答题','primary') : '') : ('<p class="prose">' + (q.answerHtml || esc(q.answer)) + '</p>' + renderBlocks(q))) +
       '<div>' + actions + '</div></article>'
   }).join('') : '<p class="blank">在阅读或播放时点击「' + (quizzes ? '出题' : '提问') + '」，记录将保存在这里。</p>') + '</section>'
 }
@@ -520,7 +520,7 @@ function conversation() {
   const entries = historyData.questions.filter(q => q.id === current.id)
   thread.innerHTML = entries.length ? entries.slice().reverse().map(q =>
     '<div class="question">' + esc(q.question) + '</div><div class="answer">' +
-    link('goto:' + q.uuid,where(q)) + renderBlocks(q) + renderAnswerMarkdown(q.answer) + references(q) + '</div>').join('') :
+    link('goto:' + q.uuid,where(q)) + renderAnswerMarkdown(q.answer) + renderBlocks(q) + references(q) + '</div>').join('') :
     '<div class="blank">' + ic('star',28) + '<h3>AI 伴学</h3><p>翻到想问的页面或暂停在某一帧，直接提问。也可以生成随堂测验。</p></div>'
   mountDynamic(thread)
   thread.scrollTop = thread.scrollHeight
