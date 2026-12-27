@@ -20,6 +20,7 @@ import { generateQuestions } from './custom-questions.mjs';
 import { KnowFlowStore } from './db.mjs';
 import { LearnerEngine } from './learner.mjs';
 import { SyncEngine, isPrivateHost, listLanAddresses } from './sync.mjs';
+import { generateExperiment } from './experiment.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const types = {
@@ -191,6 +192,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/demo.css': ['demo.css', 'text/css'],
         '/demo.js': ['demo.js', 'text/javascript'],
         '/page-text.js': ['page-text.js', 'text/javascript'],
+        '/experiment.mjs': ['experiment.mjs', 'text/javascript'],
         '/root-locus.mjs': ['root-locus.mjs', 'text/javascript'],
         '/mark.svg': ['mark.svg', 'image/svg+xml'],
         '/classic': ['index.html', 'text/html'],
@@ -546,12 +548,17 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         item.series = series;
         return json(res, 200, summary(item));
       }
-      if (method === 'POST' && ['/api/plan', '/api/ask', '/api/quiz'].includes(p)) {
+      if (method === 'POST' && ['/api/plan', '/api/ask', '/api/quiz', '/api/experiment'].includes(p)) {
         if (writing || generating) fail(409, '另一个任务正在运行，请稍后重试。');
         generating = true;
         try {
           const data = await body(req, 24_000);
           const run = model(data.provider);
+          if (p === '/api/experiment') {
+            const result = await generateExperiment({ data, item: get(data.id), pathOf, complete: run,
+              image: (item, page, size) => pages.get(item, page, size), textOnly: data.textOnly === true });
+            return json(res, 200, result);
+          }
           const gradedQuiz = p === '/api/quiz' && data.learner !== undefined;
           if (gradedQuiz) learnerId(data.learner);
           const result = await learn(p.slice(5), data, {
