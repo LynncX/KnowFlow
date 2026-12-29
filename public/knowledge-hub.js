@@ -406,9 +406,72 @@ export function createKnowledgeHub({ request, post, openAnchor, status, onRefres
     </div>`;
   }
 
+  function ensureSyncDialog() {
+    let dlg = document.querySelector('#kf-sync-dialog');
+    if (dlg) return dlg;
+    dlg = document.createElement('dialog');
+    dlg.id = 'kf-sync-dialog';
+    dlg.innerHTML = `<div class="flex spread"><h3>Android 移动端与多设备协同</h3><button type="button" data-a="close">关闭</button></div>
+      <div id="kf-sync-body"><p class="blank">正在加载设备列表…</p></div>`;
+    document.body.append(dlg);
+    return dlg;
+  }
+
+  async function openSyncDialog(pairing = null) {
+    const dlg = ensureSyncDialog();
+    const box = dlg.querySelector('#kf-sync-body');
+    if (!dlg.open) dlg.showModal();
+    box.innerHTML = '<p class="blank">正在读取协同状态…</p>';
+    try {
+      const info = await request('/api/sync/devices');
+      const port = location.port || '8787';
+      const urls = (info.addresses ?? []).map(a => `http://${a.address}:${port}/mobile`);
+      const lanBanner = info.allowLan
+        ? `<p class="kf-good">✅ 局域网协同已开启。手机浏览器或 Android App 连接同一 Wi-Fi 后访问：${urls.length ? urls.map(u => `<code>${esc(u)}</code>`).join(' / ') : `<code>${esc(location.origin)}/mobile</code>`}</p>`
+        : `<p class="kf-warn">当前为本机单机安全模式。启动服务端时加环境变量 <code>KNOWFLOW_LAN=1</code> 即可允许局域网 Android 真机配对接入。</p>`;
+      const codeHtml = pairing
+        ? `<div class="kf-disamb" style="text-align:center"><strong>6 位一次性配对码（5 分钟内有效）</strong>
+            <div style="font-size:32px;letter-spacing:8px;font-weight:700;margin:8px 0">${esc(pairing.code)}</div>
+            <small>在 Android 端「协同 → 设备配对」输入本机地址与上方 6 位码即可绑定。</small></div>`
+        : '';
+      const devs = info.devices?.length
+        ? info.devices.map(d => `<div class="kf-hit flex spread wrap">
+            <div><strong>${esc(d.deviceName)}</strong> <span class="kf-badge st-learning">${esc(d.platform)}</span>
+            <p class="kf-muted">上次同步：${d.lastSyncAt ? new Date(d.lastSyncAt).toLocaleString('zh-CN') : '尚未同步'}</p></div>
+            <button type="button" class="quiet" data-kf="revoke-device:${esc(d.deviceId)}">撤销授权</button>
+          </div>`).join('')
+        : '<p class="kf-muted">暂无已配对移动设备。</p>';
+      box.innerHTML = `${lanBanner}${codeHtml}
+        <div class="flex wrap" style="margin:12px 0;gap:8px">
+          <button type="button" class="primary" data-kf="start-pair">生成 6 位配对码</button>
+          <a href="/mobile" target="_blank" rel="noopener" class="cite">打开移动端视图 /mobile ↗</a>
+        </div>
+        <h4 style="margin:12px 0 6px">已配对设备 (${info.devices?.length ?? 0})</h4>
+        <div class="kf-list">${devs}</div>`;
+    } catch (err) {
+      box.innerHTML = `<p class="error">${esc(err.message)}</p>`;
+    }
+  }
+
   async function handleAction(raw, el, helpers) {
     const parts = raw.split(':');
     const cmd = parts[0];
+    if (cmd === 'open-sync') {
+      await openSyncDialog();
+      return true;
+    }
+    if (cmd === 'start-pair') {
+      const pairing = await post('sync/pair/start', {});
+      await openSyncDialog(pairing);
+      status(`已生成配对码 ${pairing.code}（5 分钟内有效）。`);
+      return true;
+    }
+    if (cmd === 'revoke-device') {
+      await request('/api/sync/devices/' + encodeURIComponent(parts[1]), { method: 'DELETE' });
+      await openSyncDialog();
+      status('已撤销该移动设备的访问令牌。');
+      return true;
+    }
     if (cmd === 'profile') {
       setActiveLearnerId(parts[1]);
       adaptivePlan = null;

@@ -19,6 +19,7 @@ import { createPageCache } from './page-cache.mjs';
 import { generateQuestions } from './custom-questions.mjs';
 import { KnowFlowStore } from './db.mjs';
 import { LearnerEngine } from './learner.mjs';
+import { SyncEngine, isPrivateHost, listLanAddresses } from './sync.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const types = {
@@ -72,7 +73,8 @@ async function serveFile(req, res, path, type) {
 }
 
 export async function makeServer({ directory = join(root, '.knowflow'), complete = configuredAI(process.env),
-    aiEnabled = Boolean(complete), now = Date.now, renderPage = pageImage, pageCacheBytes } = {}) {
+    aiEnabled = Boolean(complete), now = Date.now, renderPage = pageImage, pageCacheBytes,
+    allowLan = process.env.KNOWFLOW_LAN === '1' } = {}) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const presets = new Map();
   const file = await readFile(join(directory, 'providers.json'), 'utf8').catch(error => {
@@ -88,6 +90,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   const store = new KnowFlowStore(join(directory, 'knowflow.db'));
   await store.migrateLegacyDirectory(directory, buildMaterialIndex);
   const learner = new LearnerEngine(store);
+  const sync = new SyncEngine(store, learner, directory);
   const library = new Map();
   let writing = false, generating = false;
   for (const item of store.listMaterials()) {
@@ -164,17 +167,26 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         // html 块沙箱宿主：允许自包含内联脚本，仍禁一切外部加载
         res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:");
       }
-      if (!/^127\.0\.0\.1:\d+$/.test(req.headers.host ?? '') ||
-          (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) ||
-          req.headers['sec-fetch-site'] === 'cross-site') fail(403, '只接受同源本机请求。');
-      const url = new URL(req.url, 'http://127.0.0.1');
+      const host = req.headers.host ?? '';
+      const remoteAddr = req.socket?.remoteAddress ?? '';
+      const isLoopbackClient = remoteAddr === '127.0.0.1' || remoteAddr === '::1' || remoteAddr === '::ffff:127.0.0.1';
+      const hostAllowed = allowLan ? isPrivateHost(host) : /^127\.0\.0\.1:\d+$/.test(host);
+      if (!hostAllowed ||
+          (req.headers.origin && req.headers.origin !== `http://${host}`) ||
+          req.headers['sec-fetch-site'] === 'cross-site') fail(403, '只接受同源本机或已授权局域网请求。');
+      const url = new URL(req.url, `http://${host || '127.0.0.1'}`);
       const p = url.pathname, method = req.method;
+      const pairedDevice = sync.authenticateToken(req.headers.authorization);
       const assets = {
         '/': ['learn.html', 'text/html'],
         '/learn.js': ['learn.js', 'text/javascript'],
         '/knowledge-hub.js': ['knowledge-hub.js', 'text/javascript'],
         '/skill-reminders.js': ['skill-reminders.js', 'text/javascript'],
         '/learn.css': ['learn.css', 'text/css'],
+        '/mobile': ['mobile.html', 'text/html'],
+        '/mobile.js': ['mobile.js', 'text/javascript'],
+        '/mobile.css': ['mobile.css', 'text/css'],
+        '/manifest.json': ['manifest.json', 'application/manifest+json'],
         '/demo': ['demo.html', 'text/html'],
         '/demo.css': ['demo.css', 'text/css'],
         '/demo.js': ['demo.js', 'text/javascript'],
@@ -200,6 +212,96 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       if ((method === 'GET' || method === 'HEAD') && Object.hasOwn(assets, p)) {
         const [file, type] = assets[p];
         return await serveFile(req, res, join(root, 'public', file), type.startsWith('text/') ? type + '; charset=utf-8' : type);
+      }
+      // Enforce Bearer device token for non-loopback LAN API calls (except pairing completion).
+      if (p.startsWith('/api/') && !isLoopbackClient && p !== '/api/sync/pair/complete') {
+        if (!allowLan) fail(403, '当前未开启局域网协同模式。');
+        if (!pairedDevice) fail(401, '移动设备未配对或令牌无效，请先使用 6 位配对码绑定。');
+      }
+      if (method === 'POST' && p === '/api/sync/pair/start') {
+        if (!isLoopbackClient) fail(403, '仅桌面端本机可生成配对码。');
+        return json(res, 200, { ...sync.startPairing(now()), allowLan });
+      }
+      if (method === 'POST' && p === '/api/sync/pair/complete') {
+        const data = await body(req);
+        try {
+          return json(res, 200, sync.completePairing({
+            code: data.code,
+            deviceName: words(data.deviceName, 60),
+            platform: words(data.platform, 20) || 'android',
+            now: now()
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      if (method === 'GET' && p === '/api/sync/devices') {
+        return json(res, 200, { allowLan, addresses: listLanAddresses(), devices: sync.listDevices() });
+      }
+      const devMatch = /^\/api\/sync\/devices\/(dev_[\da-f-]+)$/.exec(p);
+      if (devMatch && method === 'DELETE') {
+        if (!isLoopbackClient) fail(403, '仅桌面端本机可撤销已配对设备。');
+        return json(res, 200, sync.revokeDevice(devMatch[1]));
+      }
+      if (method === 'GET' && p === '/api/sync/pull') {
+        const lid = words(url.searchParams.get('learnerId'), 64) || 'me';
+        const since = Number(url.searchParams.get('since') || 0);
+        return json(res, 200, sync.pullBundle({ learnerId: lid, device: pairedDevice, since, now: now() }));
+      }
+      if (method === 'POST' && p === '/api/sync/push') {
+        const data = await body(req, 2 * 1024 * 1024);
+        const lid = words(data.learnerId, 64) || 'me';
+        try {
+          return json(res, 200, sync.pushOperations({
+            learnerId: lid,
+            device: pairedDevice,
+            operations: data.operations ?? [],
+            now: now()
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      if (method === 'GET' && p === '/api/sync/handoff') {
+        const lid = words(url.searchParams.get('learnerId'), 64) || 'me';
+        return json(res, 200, { handoff: sync.getHandoff(lid) });
+      }
+      if (method === 'POST' && p === '/api/sync/handoff') {
+        const data = await body(req);
+        try {
+          return json(res, 200, {
+            handoff: sync.updateHandoff({
+              learnerId: words(data.learnerId, 64) || 'me',
+              materialId: words(data.materialId, 64),
+              locator: data.locator ?? {},
+              deviceId: pairedDevice?.id ?? (words(data.deviceId, 64) || 'desktop'),
+              deviceName: pairedDevice?.deviceName ?? (words(data.deviceName, 60) || '桌面端'),
+              updatedAt: Number.isFinite(Number(data.updatedAt)) ? Number(data.updatedAt) : now()
+            })
+          });
+        } catch (e) { fail(400, e.message); }
+      }
+      if (method === 'POST' && p === '/api/sync/capture') {
+        const data = await body(req, 15 * 1024 * 1024);
+        try {
+          const captured = await sync.captureClassroomNote({
+            learnerId: words(data.learnerId, 64) || 'me',
+            title: words(data.title, 100),
+            noteText: words(data.noteText, 20_000),
+            series: words(data.series, 120) || '移动现场采集',
+            imageBase64: typeof data.imageBase64 === 'string' ? data.imageBase64 : '',
+            deviceId: pairedDevice?.id ?? (words(data.deviceId, 64) || 'mobile'),
+            onMaterialSaved: saved => {
+              library.set(saved.id, saved);
+              startIndex(saved, pathOf(saved), { onIndexed: syncIndexed });
+            },
+            now: now()
+          });
+          return json(res, 201, captured);
+        } catch (e) { fail(400, e.message); }
+      }
+      const capImgMatch = /^\/api\/sync\/capture\/(cap_[\da-f-]+)\/image$/.exec(p);
+      if (capImgMatch && (method === 'GET' || method === 'HEAD')) {
+        const imgPath = sync.getCaptureImage(capImgMatch[1]);
+        if (!imgPath || !existsSync(imgPath)) fail(404, '采集图片不存在。');
+        const mime = imgPath.endsWith('.png') ? 'image/png' : imgPath.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+        return await serveFile(req, res, imgPath, mime);
       }
       const session = /^\/api\/practice\/([^/]+)$/.exec(p);
       if (method === 'GET' && (p === '/api/practice' || p === '/api/reviews' || session)) {
@@ -537,12 +639,22 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (process.argv.includes('--help') || process.argv.includes('-h')) {
-    console.log('用法：node --env-file-if-exists=.env server.mjs\n环境变量：AI_PROTOCOL、AI_BASE_URL、AI_MODEL、AI_API_KEY 或 DEEPSEEK_API_KEY、PORT（默认 8787）。');
+    console.log('用法：node --env-file-if-exists=.env server.mjs\n环境变量：AI_PROTOCOL、AI_BASE_URL、AI_MODEL、AI_API_KEY 或 DEEPSEEK_API_KEY、PORT（默认 8787）、KNOWFLOW_LAN=1（开启局域网 Android 多端协同）。');
   } else {
     const port = Number(process.env.PORT ?? 8787);
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT 必须是 1–65535 的整数。');
-    const server = await makeServer();
+    const allowLan = process.env.KNOWFLOW_LAN === '1';
+    const host = allowLan ? '0.0.0.0' : '127.0.0.1';
+    const server = await makeServer({ allowLan });
     server.on('error', e => { console.error(e.code === 'EADDRINUSE' ? '端口已占用，请设置 PORT 后重试。' : e.message); process.exitCode = 1; });
-    server.listen(port, '127.0.0.1', () => console.log(`KnowFlow: http://127.0.0.1:${port}/`));
+    server.listen(port, host, () => {
+      console.log(`KnowFlow: http://127.0.0.1:${port}/`);
+      console.log(`KnowFlow Mobile: http://127.0.0.1:${port}/mobile`);
+      if (allowLan) {
+        for (const addr of listLanAddresses()) {
+          console.log(`KnowFlow LAN (${addr.interface}): http://${addr.address}:${port}/mobile`);
+        }
+      }
+    });
   }
 }

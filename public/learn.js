@@ -145,6 +145,8 @@ function shell() {
   $('aside').innerHTML = '<div class="brand">' + logo + 'KnowFlow</div><small>我的空间</small>' +
     Object.entries(sections).map(([key, [icon, title]]) => btn('go:' + key, ic(icon) + title + (key === 'memory' && due ? '<em>' + due + '</em>' : ''), route === key ? 'on' : '')).join('') +
     '<div class="foot">' + btn('settings', ic('settings') + '<span id="connectionName"></span>') +
+    '<button type="button" data-kf="open-sync">' + ic('layers') + 'Android 协同</button>' +
+    '<a href="/mobile" target="_blank" rel="noopener">移动端视图 /mobile ↗</a>' +
     '<a href="/demo">体验旧版演示 ↗</a></div>'
   $('header').innerHTML = '<div class="flex">' + btn('menu', ic('menu'), 'mobile','菜单') +
     '<h1>' + sections[route][1] + '</h1></div><div class="flex tools">' +
@@ -396,12 +398,28 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
   }
   tutor()
 }
+let handoffTimer
 function locate() {
   const {id,page,time,section} = current
   $('#location').textContent = where(current)
   prefs.positions[id] = {page,time,section}
   prefs.last = id
   save()
+  clearTimeout(handoffTimer)
+  handoffTimer = setTimeout(() => {
+    if (!item(id)) return
+    fetch('/api/sync/handoff', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        learnerId: getActiveLearnerId(),
+        materialId: id,
+        locator: { ...(page ? { page } : {}), ...(section ? { section } : {}), ...(Number.isFinite(time) ? { time } : {}) },
+        deviceId: 'desktop',
+        deviceName: '桌面端'
+      })
+    }).catch(() => {})
+  }, 600)
 }
 async function loadMarkdownReader(id, targetSection) {
   try {
