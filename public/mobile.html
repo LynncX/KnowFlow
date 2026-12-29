@@ -3,35 +3,30 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#4c6ef5">
-  <title>知序 KnowFlow · 移动伴学</title>
+  <meta name="theme-color" content="#354beb">
+  <title>KnowFlow · Pocket</title>
   <link rel="icon" href="/mark.svg">
   <link rel="manifest" href="/manifest.json">
   <link rel="stylesheet" href="/mobile.css">
   <script type="module" src="/mobile.js"></script>
 </head>
 <body>
-  <header class="m-top">
-    <div class="m-brand">
-      <img src="/mark.svg" width="26" height="26" alt="">
-      <div>
-        <strong>KnowFlow 移动端</strong>
-        <small id="m-sync-badge">准备中…</small>
+  <article class="m-phone">
+    <header>
+      <button type="button" class="brand" data-act="go-home" aria-label="返回学习首页">
+        <svg viewBox="0 0 30 30" fill="currentColor"><path d="M1 3h7v13L20 3h9L8 26H1zM13 20l5-5 11 11h-10z"/></svg>
+        <strong>KnowFlow</strong>
+      </button>
+      <div class="line">
+        <button type="button" id="m-search-btn" data-act="go-search" aria-label="搜索"></button>
+        <button type="button" id="m-profile-btn" class="avatar" data-act="toggle-profile" title="切换学习档案">A</button>
       </div>
-    </div>
-    <div class="m-top-right">
-      <button type="button" id="m-profile-btn" class="m-chip">档案 A</button>
-      <button type="button" id="m-sync-btn" class="m-chip primary">同步</button>
-    </div>
-  </header>
-  <div id="m-toast" role="status" hidden></div>
-  <main id="m-main"></main>
+    </header>
+    <div id="m-toast" role="status" hidden></div>
+    <main id="m-main"></main>
+    <nav class="m-nav" aria-label="底部导航"></nav>
+  </article>
   <dialog id="m-preview"></dialog>
-  <nav class="m-nav" aria-label="底部导航">
-    <button type="button" data-tab="handoff" class="on"><span>📖</span><small>接续</small></button>
-    <button type="button" data-tab="review"><span>🧠</span><small>复习<em id="m-due-dot" hidden>0</em></small></button>
-    <button type="button" data-tab="capture"><span>📷</span><small>采集</small></button>
-    <button type="button" data-tab="sync"><span>🔗</span><small>协同</small></button>
-  </nav>
+  <dialog id="m-pair"></dialog>
 </body>
 </html>
