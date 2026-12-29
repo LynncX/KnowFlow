@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createEvidenceSearch, parseOCR, INDEX_VERSION } from './evidence/index.mjs';
 import { fingerprint, frameImage, pageImage, run, transcript, videoSegments } from './media-tools.mjs';
-export { inspect, parseCaptions, frameImage, pageImage, transcript, videoSegments } from './media-tools.mjs';
+import { cleanExtractedText } from './text.mjs';
+export { inspect, parseCaptions, parseMarkdownSections, frameImage, pageImage, transcript, videoSegments } from './media-tools.mjs';
 
 // Page geometry for the PDF text overlay. Serves cached OCR lines with pixel
 // boxes; never launches OCR on pages that already carry native PDF text.
@@ -26,7 +27,9 @@ export async function pageGeometry(item, file, page) {
 }
 
 const indexes = new WeakMap();
-const key = item => item.kind === 'pdf' ? item.pages.length : videoSegments(item.duration).length;
+const key = item => item.kind === 'pdf' ? item.pages.length
+  : item.kind === 'markdown' ? (item.sections?.length ?? 0)
+    : videoSegments(item.duration).length;
 const clean = text => text.replace(/(?<=\p{Script=Han}) +| +(?=\p{Script=Han})/gu, '').trim();
 const asText = page => clean(page.lines.map(l => l.text).join('\n'));
 const useful = text => text.replace(/[\s\d·.\-]/g,'').length >= 8;
@@ -112,13 +115,23 @@ function drain() {
       if (index.content.has(page)) index.succeeded++;
       index.active--;
       active--;
-      if (!index.active && !index.todo.length) index.state = index.done === index.total ? 'ready' : index.done ? 'partial' : 'error';
+      if (!index.active && !index.todo.length) {
+        index.state = index.done === index.total ? 'ready' : index.done ? 'partial' : 'error';
+        if (index.onIndexed && !index.stopped && index.content.size) {
+          try { index.onIndexed(index.item, index.content); } catch {}
+        }
+      }
       drain();
     });
   }
 }
 async function prepare(index) {
   const { item, file } = index;
+  if (item.kind === 'markdown') {
+    index.done = index.total;
+    index.state = 'ready';
+    return;
+  }
   const root = dirname(dirname(file));
   const local = join(root, 'tesseract');
   index.engine = process.env.TESSERACT || (await access(local).then(() => local, () => 'tesseract'));
@@ -142,7 +155,13 @@ async function prepare(index) {
       index.done++;
     } else index.todo.push(page);
   }
-  if (!index.todo.length) { index.state = 'ready'; return; }
+  if (!index.todo.length) {
+    index.state = 'ready';
+    if (index.onIndexed && !index.stopped && index.content.size) {
+      try { index.onIndexed(index.item, index.content); } catch {}
+    }
+    return;
+  }
   // Cover the entire book before filling in the gaps.
   if (pdf) {
     const starts = new Set(item.outline?.map(entry => entry.page));
@@ -152,10 +171,10 @@ async function prepare(index) {
   drain();
 }
 
-export function startIndex(item, file) {
+export function startIndex(item, file, { onIndexed } = {}) {
   if (indexes.has(item)) return indexes.get(item).init;
   const index = { item, file, total: key(item), done: 0, content: new Map(), pending: new Map(),
-    state:'indexing', failures:0, succeeded:0, active:0, todo:[] };
+    state:'indexing', failures:0, succeeded:0, active:0, todo:[], onIndexed };
   indexes.set(item,index);
   index.init = prepare(index).catch(error => { index.state = 'error'; index.error = error.message; });
   return index.init;
@@ -207,6 +226,27 @@ export async function searchMedia(item, file, query, limit=8) {
   await startIndex(item,file);
   const index = indexes.get(item);
   if (!index) return [];
+  if (item.kind === 'markdown') {
+    const sections = item.sections ?? [];
+    if (!sections.length) return [];
+    if (query?.trim()) {
+      const q = query.trim().slice(0, 500);
+      index.search ??= createEvidenceSearch({
+        version: INDEX_VERSION,
+        pages: sections.map((sec, i) => textPage(i + 1, `${sec.headingPath}\n${sec.text}`))
+      });
+      const hits = index.search(q, { limit: Math.min(limit, 50) });
+      if (hits.length) {
+        return hits.map(hit => {
+          const sec = sections[hit.page - 1];
+          return { section: sec.section, title: sec.headingPath, text: sec.text.slice(0, 850), score: hit.score };
+        });
+      }
+    }
+    return spread(sections, limit).map(sec => ({
+      section: sec.section, title: sec.headingPath, text: sec.text.slice(0, 850), score: 0
+    }));
+  }
   const pdf = item.kind === 'pdf';
   const rows = pdf ? null : segments(item);
   const outline = item.outline ?? [];
@@ -253,4 +293,83 @@ export async function searchMedia(item, file, query, limit=8) {
     }
   }
   return [...result.values()].sort((a,b)=>b.score-a.score).slice(0,limit);
+}
+
+function detectPdfHeading(pageText) {
+  if (!pageText) return '';
+  for (const line of pageText.split('\n').slice(0, 6)) {
+    const t = line.trim();
+    if (t.length < 2 || t.length > 60) continue;
+    if (/^(?:第\s*[零〇一二两三四五六七八九十百\d]+\s*[章节讲课单元]|chapter\s+\d+|\d+(?:\.\d+){0,2}\s+\S)/i.test(t)) {
+      return t;
+    }
+  }
+  return '';
+}
+
+export function buildMaterialIndex(item, ocrMap = null) {
+  const chunks = [];
+  const existingOutline = Array.isArray(item.outline) ? item.outline : [];
+  const outline = existingOutline.length ? [...existingOutline] : [];
+
+  if (item.kind === 'pdf') {
+    const pages = item.pages ?? [];
+    let currentHeading = '';
+    for (let i = 0; i < pages.length; i++) {
+      const page = i + 1;
+      const ocrPage = ocrMap?.get(page);
+      const rawText = ocrPage?.lines?.length ? asText(ocrPage) : (pages[i] ?? '');
+      const cleaned = cleanExtractedText(rawText);
+      const bookmark = existingOutline.findLast(entry => entry.page <= page)?.title ?? '';
+      const detected = bookmark || detectPdfHeading(cleaned);
+      if (detected) {
+        currentHeading = detected;
+        if (!existingOutline.length && !outline.some(e => e.page === page && e.title === detected)) {
+          outline.push({ title: detected, page, level: 1 });
+        }
+      }
+      chunks.push({
+        id: `${item.id}:p${page}`,
+        headingPath: currentHeading,
+        text: cleaned,
+        locatorType: 'pdf_page',
+        page,
+        hasImage: !useful(cleaned)
+      });
+    }
+  } else if (item.kind === 'video') {
+    const segs = videoSegments(item.duration);
+    for (let i = 0; i < segs.length; i++) {
+      const { start, end } = segs[i];
+      const caption = transcript(item.cues ?? [], start, end, 4000);
+      const ocrPage = ocrMap?.get(i + 1);
+      const ocrText = ocrPage?.lines?.length ? asText(ocrPage) : '';
+      const text = caption || ocrText;
+      const label = `${Math.floor(start / 60)}:${String(Math.floor(start % 60)).padStart(2, '0')}–${Math.floor(end / 60)}:${String(Math.floor(end % 60)).padStart(2, '0')}`;
+      chunks.push({
+        id: `${item.id}:v${i + 1}`,
+        headingPath: `${item.name} ${label}`,
+        text,
+        locatorType: 'video_segment',
+        startSec: start,
+        endSec: end,
+        hasImage: true
+      });
+    }
+  } else if (item.kind === 'markdown') {
+    const sections = item.sections ?? [];
+    for (let i = 0; i < sections.length; i++) {
+      const sec = sections[i];
+      chunks.push({
+        id: `${item.id}:s${i + 1}`,
+        headingPath: sec.headingPath,
+        text: cleanExtractedText(sec.text),
+        locatorType: 'markdown_section',
+        sectionAnchor: sec.section,
+        hasImage: false
+      });
+    }
+  }
+
+  return { chunks, outline };
 }

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 
 const exec = promisify(execFile);
@@ -57,7 +58,86 @@ export function parseOutline(xml, count) {
   return outline.sort((a,b) => a.page - b.page);
 }
 
+export function parseMarkdownSections(raw, fallbackTitle = '正文') {
+  const text = raw.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const lines = text.split('\n');
+  const sections = [];
+  const headingStack = [];
+  let inCodeFence = false;
+  let startLine = 1;
+  let buf = [];
+  let currentPath = '';
+
+  const flush = endLine => {
+    const body = buf.join('\n').trim();
+    if (!body && !currentPath) return;
+    if (!body && sections.length) return;
+    sections.push({
+      section: `L${startLine}-L${Math.max(startLine, endLine)}`,
+      headingPath: currentPath || fallbackTitle,
+      level: headingStack.length || 1,
+      startLine,
+      endLine: Math.max(startLine, endLine),
+      text: body || currentPath
+    });
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) {
+      inCodeFence = !inCodeFence;
+      buf.push(line);
+      continue;
+    }
+    const heading = !inCodeFence && line.match(/^(#{1,6})\s+(.+?)\s*#*$/);
+    if (heading) {
+      flush(i);
+      const level = heading[1].length;
+      const title = heading[2].trim();
+      while (headingStack.length && headingStack[headingStack.length - 1].level >= level) {
+        headingStack.pop();
+      }
+      headingStack.push({ level, title });
+      currentPath = headingStack.map(h => h.title).join(' > ');
+      startLine = i + 1;
+      buf = [line];
+    } else {
+      buf.push(line);
+    }
+  }
+  flush(lines.length);
+
+  if (!sections.length) {
+    const trimmed = text.trim();
+    if (trimmed) {
+      sections.push({
+        section: `L1-L${lines.length}`,
+        headingPath: fallbackTitle,
+        level: 1,
+        startLine: 1,
+        endLine: lines.length,
+        text: trimmed
+      });
+    }
+  }
+  return sections;
+}
+
 export async function inspect(file, ext) {
+  if (ext === '.md' || ext === '.txt') {
+    const raw = await readFile(file, 'utf8');
+    if (!raw.trim()) throw new Error('文本资料不能为空。');
+    if (raw.length > 4 * 1024 * 1024) throw new Error('文本资料不能超过 4 MiB。');
+    const sha256 = await fingerprint(file);
+    const sections = parseMarkdownSections(raw);
+    const outline = sections.map((sec, idx) => ({
+      title: sec.headingPath,
+      section: sec.section,
+      page: idx + 1,
+      level: sec.level
+    }));
+    return { kind: 'markdown', sections, sha256, outline };
+  }
   if (ext === '.pdf') {
     const info = (await run('pdfinfo', [file])).toString();
     const count = Number(info.match(/^Pages:\s+(\d+)/m)?.[1]);
@@ -88,7 +168,8 @@ export async function inspect(file, ext) {
   const captions = subtitle && await run('ffmpeg', ['-v', 'error', '-protocol_whitelist', 'file', '-i', file,
     '-map', '0:' + subtitle.index, '-f', 'webvtt', '-']).catch(() => '');
   const cues = captions ? parseCaptions(captions.toString()).filter(c => c.start < duration) : [];
-  return { kind: 'video', duration, stream: video.index, cues };
+  const sha256 = await fingerprint(file);
+  return { kind: 'video', duration, stream: video.index, cues, sha256 };
 }
 
 export async function pageImage(file, page, size = 1400) {

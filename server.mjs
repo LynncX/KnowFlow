@@ -3,12 +3,12 @@
 // Usage: node --env-file-if-exists=.env server.mjs   (or node server.mjs --help)
 import { createServer } from 'node:http';
 import { createReadStream, createWriteStream, existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile, rename, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { randomUUID } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { inspect, parseCaptions, pageImage, pageGeometry, startIndex, stopIndex, indexStatus, segments, searchMedia } from './media.mjs';
+import { inspect, parseCaptions, pageImage, pageGeometry, startIndex, stopIndex, indexStatus, segments, searchMedia, buildMaterialIndex } from './media.mjs';
 import { readPageObjects } from './mineru.mjs';
 import { configuredAI, createAI, words } from './ai.mjs';
 import { openHistory } from './history.mjs';
@@ -17,9 +17,19 @@ import { defaultSkill, suggestions } from './skills.mjs';
 import { learnerId, openPractice } from './practice.mjs';
 import { createPageCache } from './page-cache.mjs';
 import { generateQuestions } from './custom-questions.mjs';
+import { KnowFlowStore } from './db.mjs';
+import { LearnerEngine } from './learner.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
-const types = { '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/mp4' };
+const types = {
+  '.pdf': 'application/pdf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mov': 'video/quicktime',
+  '.m4v': 'video/mp4',
+  '.md': 'text/markdown; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8'
+};
 const maxUpload = 4 * 1024 ** 3;
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 function json(res, status, data) {
@@ -75,41 +85,58 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   for (const [name, config] of Object.entries(providers)) {
     presets.set(name, { model: config.model, run: createAI(config) });
   }
+  const store = new KnowFlowStore(join(directory, 'knowflow.db'));
+  await store.migrateLegacyDirectory(directory, buildMaterialIndex);
+  const learner = new LearnerEngine(store);
   const library = new Map();
   let writing = false, generating = false;
-  for (const id of await readdir(directory)) {
-    if (!/^[\da-f-]{36}$/.test(id)) continue;
-    try {
-      const item = JSON.parse(await readFile(join(directory, id, 'meta.json'), 'utf8'));
-      if (item.id === id && Object.hasOwn(types, item.ext)) library.set(id, item);
-    } catch (e) {
-      console.warn(`跳过无法读取的资料目录 ${id}（${e.code ?? '无效索引'}）`);
-    }
+  for (const item of store.listMaterials()) {
+    if (Object.hasOwn(types, item.ext)) library.set(item.id, item);
   }
   const pathOf = item => join(directory, item.id, 'source' + item.ext);
   const pages = createPageCache({ pathOf, render: renderPage, maxBytes: pageCacheBytes,
     isCurrent: item => library.get(item.id) === item });
   const practice = openPractice(directory, id => library.has(id) && existsSync(pathOf(library.get(id))), now);
   const history = await openHistory(directory);
-  for (const item of library.values()) startIndex(item, pathOf(item));
+  const syncIndexed = (item, ocrMap) => {
+    if (!library.has(item.id)) return;
+    const { chunks, outline } = buildMaterialIndex(item, ocrMap);
+    const saved = store.saveMaterial({ ...item, outline }, chunks);
+    item.outline = saved.outline;
+    item.chunkCount = chunks.length;
+  };
+  for (const item of library.values()) startIndex(item, pathOf(item), { onIndexed: syncIndexed });
   const suggested = new WeakMap();
   function summary(item) {
-    const { id, name, kind, pages, duration, cues, outline, series } = item;
+    const { id, name, kind, pages, duration, cues, sections, outline, series, sha256, chunkCount } = item;
     const status = indexStatus(item);
     if (pages && !suggested.has(item)) suggested.set(item, suggestions(pages));
     const skillPages = suggested.get(item);
-    return { id, name, kind, pages: pages?.length, duration, captions: cues?.length ?? 0, series, outline,
+    return {
+      id, name, kind,
+      pages: pages?.length,
+      duration,
+      captions: cues?.length ?? 0,
+      sections: sections?.length,
+      chunks: chunkCount,
+      series: series ?? '',
+      sha256: sha256 || undefined,
+      outline,
       enhanced: Boolean(pages && /^[a-f0-9]{64}$/.test(item.sha256 ?? '') &&
         existsSync(join(directory, 'mineru', item.sha256))),
-      suggestedPages: skillPages?.[defaultSkill], skillPages, indexStatus: status,
-      hasText: Boolean(pages?.some(Boolean) || cues?.length || status.done) };
+      suggestedPages: skillPages?.[defaultSkill],
+      skillPages,
+      indexStatus: status,
+      hasText: Boolean(pages?.some(Boolean) || cues?.length || sections?.length || status.done)
+    };
   }
   const get = id => library.get(id) ?? fail(404, '资料不存在或已删除。');
   async function save(item) {
-    const target = join(directory, item.id, 'meta.json');
-    await writeFile(target + '.tmp', JSON.stringify(item), { mode: 0o600 });
-    await rename(target + '.tmp', target);
-    library.set(item.id, item);
+    const { chunks, outline } = buildMaterialIndex(item);
+    const nextItem = { ...item, outline, chunkCount: chunks.length };
+    store.saveMaterial(nextItem, chunks);
+    library.set(nextItem.id, nextItem);
+    return nextItem;
   }
   function model(provider) {
     if (provider?.preset !== undefined) {
@@ -128,7 +155,6 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         pathOf, complete: model(provider), textOnly: textOnly === true });
     } finally { generating = false; }
   }
-
   const server = createServer({ requestTimeout: 300_000 }, async (req, res) => {
     try {
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -208,13 +234,147 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         }
         return json(res, 201, practice.startSort(get(data.id), data));
       }
-      if (method === 'GET' && p === '/api/library') return json(res, 200, {
-        aiEnabled, presets: [...presets].map(([name, { model }]) => ({ name, model })),
-        items: [...library.values()].map(summary)
-      });
+      if (method === 'GET' && p === '/api/library') {
+        const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+        const list = [...library.values()].filter(i => !series || i.series === series);
+        return json(res, 200, {
+          aiEnabled, presets: [...presets].map(([name, { model }]) => ({ name, model })),
+          items: list.map(summary)
+        });
+      }
+      if (method === 'GET' && p === '/api/search') {
+        const q = words(url.searchParams.get('q'), 500);
+        if (!q) fail(400, '请输入搜索关键词。');
+        const rawIds = url.searchParams.get('ids');
+        const materialIds = rawIds ? rawIds.split(',').map(s => s.trim()).filter(Boolean) : null;
+        const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+        const limit = Math.max(1, Math.min(50, parseInt(url.searchParams.get('limit'), 10) || 12));
+        return json(res, 200, store.searchChunks({ query: q, materialIds, series, limit }));
+      }
+      if (method === 'GET' && p === '/api/concepts') {
+        const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+        const materialId = words(url.searchParams.get('materialId'), 64);
+        const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit'), 10) || 50));
+        return json(res, 200, { concepts: store.listConcepts({ series, materialId, limit }) });
+      }
+      if (method === 'POST' && p === '/api/concepts/alias') {
+        const data = await body(req);
+        const canonicalName = words(data.canonicalName, 60);
+        const alias = words(data.alias, 60);
+        if (!canonicalName) fail(400, '请提供规范概念名称 canonicalName。');
+        try { return json(res, 200, store.registerAlias({ canonicalName, alias })); }
+        catch (e) { fail(400, e.message); }
+      }
+      if (method === 'POST' && p === '/api/concepts/prerequisite') {
+        const data = await body(req);
+        const conceptName = words(data.conceptName, 60);
+        const prerequisiteName = words(data.prerequisiteName, 60);
+        if (!conceptName || !prerequisiteName) fail(400, '请提供 conceptName 和 prerequisiteName。');
+        try {
+          return json(res, 200, learner.addPrerequisite({
+            conceptName, prerequisiteName, weight: data.weight, source: words(data.source, 20) || 'EXTRACTED'
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      if (method === 'GET' && p === '/api/learner/state') {
+        const learnerId = words(url.searchParams.get('learnerId'), 64) || 'default';
+        const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+        const rawNow = url.searchParams.get('now');
+        const now = rawNow && Number.isFinite(Number(rawNow)) ? Number(rawNow) : Date.now();
+        return json(res, 200, learner.getLearnerState({ learnerId, series, now }));
+      }
+      if (method === 'GET' && p === '/api/learner/events') {
+        const learnerId = words(url.searchParams.get('learnerId'), 64) || 'default';
+        const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit'), 10) || 50));
+        return json(res, 200, { learnerId, events: learner.stmt.listEvents.all(learnerId, limit) });
+      }
+      if (method === 'POST' && p === '/api/learner/events') {
+        const data = await body(req, 32_000);
+        try {
+          const now = Number.isFinite(Number(data.now)) ? Number(data.now) : Date.now();
+          return json(res, 200, learner.recordEvent({
+            learnerId: words(data.learnerId, 64) || 'default',
+            eventType: words(data.eventType, 24),
+            materialId: words(data.materialId, 64) || null,
+            chunkId: words(data.chunkId, 96) || null,
+            conceptId: words(data.conceptId, 64) || null,
+            conceptName: words(data.conceptName, 60) || null,
+            page: Number.isInteger(data.page) ? data.page : null,
+            time: Number.isFinite(data.time) ? data.time : null,
+            section: words(data.section, 64) || null,
+            rating: Number.isInteger(data.rating) ? data.rating : null,
+            correct: typeof data.correct === 'boolean' ? data.correct : null,
+            usedHint: Boolean(data.usedHint),
+            misconception: words(data.misconception, 500),
+            evidence: words(data.evidence, 500),
+            card: data.card ?? null,
+            payload: data.payload ?? {},
+            now
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      const memMatch = /^\/api\/learner\/memory\/([^/]+)$/.exec(p);
+      if (memMatch && method === 'POST') {
+        const data = await body(req);
+        try {
+          return json(res, 200, learner.overrideMemory({
+            learnerId: words(data.learnerId, 64) || 'default',
+            conceptId: decodeURIComponent(memMatch[1]),
+            userNote: data.userNote,
+            excludeFromRecommendation: data.excludeFromRecommendation,
+            status: data.status ? words(data.status, 24) : undefined,
+            now: Number.isFinite(Number(data.now)) ? Number(data.now) : Date.now()
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      if (method === 'GET' && p === '/api/learner/review-queue') {
+        const learnerId = words(url.searchParams.get('learnerId'), 64) || 'default';
+        const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+        const includeUpcoming = url.searchParams.get('includeUpcoming') === '1' || url.searchParams.get('includeUpcoming') === 'true';
+        const limit = Math.max(1, Math.min(100, parseInt(url.searchParams.get('limit'), 10) || 20));
+        const rawNow = url.searchParams.get('now');
+        const now = rawNow && Number.isFinite(Number(rawNow)) ? Number(rawNow) : Date.now();
+        return json(res, 200, learner.getReviewQueue({ learnerId, series, includeUpcoming, limit, now }));
+      }
+      if (method === 'POST' && p === '/api/learner/review-queue/submit') {
+        const data = await body(req);
+        try {
+          return json(res, 200, learner.submitCardReview({
+            learnerId: words(data.learnerId, 64) || 'default',
+            cardId: words(data.cardId, 64),
+            rating: Number.isInteger(data.rating) ? data.rating : null,
+            selectedOption: Number.isInteger(data.selectedOption) ? data.selectedOption : null,
+            misconception: words(data.misconception, 500),
+            now: Number.isFinite(Number(data.now)) ? Number(data.now) : Date.now()
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      if (method === 'GET' && p === '/api/learner/recommend') {
+        const learnerId = words(url.searchParams.get('learnerId'), 64) || 'default';
+        const goal = words(url.searchParams.get('goal'), 500);
+        const rawIds = url.searchParams.get('ids');
+        const materialIds = rawIds ? rawIds.split(',').map(s => s.trim()).filter(Boolean) : null;
+        const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+        const budgetMinutes = Number(url.searchParams.get('budgetMinutes') || 20);
+        const rawNow = url.searchParams.get('now');
+        const now = rawNow && Number.isFinite(Number(rawNow)) ? Number(rawNow) : Date.now();
+        return json(res, 200, learner.buildAdaptivePlan({ learnerId, goal, materialIds, series, budgetMinutes, now }));
+      }
       if (method === 'GET' && p === '/api/history') return json(res, 200, history.all());
-      if (method === 'POST' && p === '/api/attempt') return json(res, 200, await history.attempt(await body(req)));
-      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|objects|captions|search))?$/.exec(p);
+      if (method === 'POST' && p === '/api/attempt') {
+        const data = await body(req);
+        const record = await history.attempt(data);
+        const quiz = history.all().quizzes.find(q => q.uuid === data.quizId);
+        const learningUpdate = quiz ? learner.recordQuizAttempt({
+          learnerId: words(data.learnerId, 64) || 'default',
+          quiz,
+          answers: data.answers,
+          usedHint: Boolean(data.usedHint),
+          now: Number.isFinite(Number(data.now)) ? Number(data.now) : Date.now()
+        }) : null;
+        return json(res, 200, { ...record, ...(learningUpdate ? { learningUpdate } : {}) });
+      }
+      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|objects|captions|search|chunks|content))?$/.exec(p);
       if (match && (method === 'GET' || method === 'HEAD') && match[2] === 'file') {
         const item = get(match[1]);
         return await serveFile(req, res, pathOf(item), types[item.ext]);
@@ -258,6 +418,30 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
         return res.end(bytes);
       }
+      if (match && method === 'GET' && match[2] === 'chunks') {
+        const item = get(match[1]);
+        return json(res, 200, { id: item.id, name: item.name, chunks: store.getMaterialChunks(item.id) });
+      }
+      if (match && method === 'GET' && match[2] === 'content') {
+        const item = get(match[1]);
+        if (item.kind !== 'markdown') fail(400, '仅文本/Markdown 资料支持读取正文片段。');
+        const section = url.searchParams.get('section');
+        if (section) {
+          const found = (item.sections ?? []).find(s => s.section === section);
+          if (!found) fail(404, '片段不存在。');
+          return json(res, 200, { id: item.id, name: item.name, section: found });
+        }
+        const raw = await readFile(pathOf(item), 'utf8');
+        return json(res, 200, { id: item.id, name: item.name, content: raw, sections: item.sections ?? [] });
+      }
+      if (match && method === 'PATCH' && !match[2]) {
+        const item = get(match[1]);
+        const data = await body(req);
+        const series = words(data.series ?? data.course, 200);
+        store.updateMaterialSeries(item.id, series);
+        item.series = series;
+        return json(res, 200, summary(item));
+      }
       if (method === 'POST' && ['/api/plan', '/api/ask', '/api/quiz'].includes(p)) {
         if (writing || generating) fail(409, '另一个任务正在运行，请稍后重试。');
         generating = true;
@@ -267,7 +451,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           const gradedQuiz = p === '/api/quiz' && data.learner !== undefined;
           if (gradedQuiz) learnerId(data.learner);
           const result = await learn(p.slice(5), data, {
-            get, pathOf, history, complete: run, image: pages.get,
+            get, pathOf, history, complete: run, image: pages.get, store, learner,
             // Keep submitted practice answers out of the shared workspace history.
             onQuiz: gradedQuiz ? questions => practice.startQuiz(get(data.id), data, questions) : undefined
           });
@@ -290,21 +474,25 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           }
           const name = sample ? '简单选择排序.pdf' : words(url.searchParams.get('name'), 240);
           const ext = extname(name).toLowerCase();
-          if (!Object.hasOwn(types, ext)) fail(415, '请选择 PDF、MP4、M4V、MOV 或 WebM 文件。');
+          if (!Object.hasOwn(types, ext)) fail(415, '请选择 PDF、MP4、M4V、MOV、WebM、Markdown 或 TXT 文件。');
           const length = Number(req.headers['content-length']);
           if (!sample && (!Number.isSafeInteger(length) || length < 1 || length > maxUpload)) fail(413, '文件不能为空或超过 4 GiB。');
           const id = randomUUID(), dir = join(directory, id);
           await mkdir(dir, { mode: 0o700 });
           try {
-            const item = { id, name, ext, series: words(url.searchParams.get('series'), 200) };
+            const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
+            const item = { id, name, ext, series, sizeBytes: length };
             const path = pathOf(item);
             if (sample) item.sample = true;
             const input = sample ? createReadStream(join(root, 'public', 'selection-sort.pdf')) : req;
             await pipeline(input, createWriteStream(path, { flags: 'wx', mode: 0o600 }));
             Object.assign(item, await inspect(path, ext).catch(e => fail(422, e.message)));
-            await save(item);
-            startIndex(item, path);
-            return json(res, 201, summary(item));
+            const duplicate = item.sha256 ? store.findBySha256(item.sha256) : null;
+            const saved = await save(item);
+            startIndex(saved, path, { onIndexed: syncIndexed });
+            const out = summary(saved);
+            if (duplicate) out.duplicateOf = duplicate.id;
+            return json(res, 201, out);
           } catch (e) { await rm(dir, { recursive: true, force: true }); throw e; }
         }
         const item = get(match[1]);
@@ -313,10 +501,9 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           const { text } = await body(req, 2 * 1024 * 1024);
           const cues = parseCaptions(words(text, 1024 * 1024)).filter(c => c.start < item.duration);
           if (!cues.length) fail(422, '未找到与视频时长匹配的字幕；请使用 UTF-8 的 SRT 或 VTT。');
-          const next = { ...item, cues };
-          await save(next);
           stopIndex(item);
-          startIndex(next, pathOf(next));
+          const next = await save({ ...item, cues });
+          startIndex(next, pathOf(next), { onIndexed: syncIndexed });
           return json(res, 200, summary(next));
         }
         // Hide the original before the first asynchronous deletion step.
@@ -325,9 +512,10 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         pages.invalidate(item.id);
         try {
           await rm(join(directory, item.id), { recursive: true, force: true });
+          store.deleteMaterial(item.id);
         } catch (error) {
           library.set(item.id, item);
-          startIndex(item, pathOf(item));
+          startIndex(item, pathOf(item), { onIndexed: syncIndexed });
           throw error;
         }
         return json(res, 200, { ok: true });
@@ -342,6 +530,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   server.once('close', () => { for (const item of library.values()) stopIndex(item); });
   server.once('close', pages.clear);
   server.once('close', practice.close);
+  server.once('close', () => { try { store.close(); } catch {} });
   return server;
 }
 
