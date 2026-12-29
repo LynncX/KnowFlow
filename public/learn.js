@@ -1,5 +1,6 @@
 import { watchReviews } from './skill-reminders.js'
 import { bindPageSelection, overlayPageText, overlayPageObjects } from './page-text.js'
+import { createKnowledgeHub, getActiveLearnerId } from './knowledge-hub.js'
 let scanRequest = 0
 
 const $ = s => document.querySelector(s)
@@ -70,14 +71,16 @@ const plan = () => historyData.plans.find(p => p.uuid === planId) || historyData
 const source = id => '/api/media/' + id
 const clock = seconds => Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60)).padStart(2, '0')
 const where = x => x.page ? '第 ' + x.page + (x.endPage > x.page ? '–' + x.endPage : '') + ' 页'
+  : x.section ? '笔记 ' + x.section
   : x.end ? clock(x.start) + '–' + clock(x.end) : clock(x.time || x.start || 0)
 const date = x => new Date(x.createdAt).toLocaleString('zh-CN')
 const link = (a, text, icon = 'right') => btn(a, text + ic(icon, 16), 'cite')
 const sections = { home:['home','学习首页'], library:['folder','资料库'], path:['path','学习路径'],
-  quizzes:['review','测验记录'], questions:['star','问答记录'] }
+  memory:['layers','智能复习'], quizzes:['review','测验记录'], questions:['star','问答记录'] }
 const protocol = $('#connection')
 const realReview = document.createElement('section')
 const refreshReviews = watchReviews(realReview, '知识点练习')
+let hub
 function provider() {
   if (!protocol.value) return undefined
   if (protocol.value.startsWith('preset:')) return { preset: protocol.value.slice(7) }
@@ -135,15 +138,18 @@ function context() {
     $('#settings').showModal()
     throw Error('请先选择模型，再重试。')
   }
-  return { ids:[...selected], goal:prefs.goal || '', profile:prefs.profile || '', provider:provider(), textOnly:prefs.textOnly, useHistory:prefs.useHistory }
+  return { ids:[...selected], goal:prefs.goal || '', profile:prefs.profile || '', learnerId:getActiveLearnerId(), provider:provider(), textOnly:prefs.textOnly, useHistory:prefs.useHistory }
 }
 function shell() {
+  const due = hub?.getDueCount?.() || 0
   $('aside').innerHTML = '<div class="brand">' + logo + 'KnowFlow</div><small>我的空间</small>' +
-    Object.entries(sections).map(([key, [icon, title]]) => btn('go:' + key, ic(icon) + title, route === key ? 'on' : '')).join('') +
+    Object.entries(sections).map(([key, [icon, title]]) => btn('go:' + key, ic(icon) + title + (key === 'memory' && due ? '<em>' + due + '</em>' : ''), route === key ? 'on' : '')).join('') +
     '<div class="foot">' + btn('settings', ic('settings') + '<span id="connectionName"></span>') +
     '<a href="/demo">体验旧版演示 ↗</a></div>'
   $('header').innerHTML = '<div class="flex">' + btn('menu', ic('menu'), 'mobile','菜单') +
-    '<h1>' + sections[route][1] + '</h1></div><div class="flex tools">' + btn('settings', ic('settings'), 'bookmark','模型设置') +
+    '<h1>' + sections[route][1] + '</h1></div><div class="flex tools">' +
+    '<button type="button" data-kf="open-search" class="search" title="全局跨资料检索 (Ctrl K)" aria-label="全局检索">' + ic('search') + '<span>跨资料检索</span><kbd>Ctrl K</kbd></button>' +
+    btn('settings', ic('settings'), 'bookmark','模型设置') +
     btn('import',ic('plus') + '<span>导入资料</span>','primary','导入资料') + '</div>'
   updateConnection()
 }
@@ -164,7 +170,8 @@ function planner() {
     '<label>学习目标<textarea id="goal" maxlength="2000" rows="3" placeholder="例如：我想理解零点对系统稳定性的影响，先看直观解释，再做题。">' + esc(prefs.goal || '') + '</textarea></label>' +
     '<label>基础和限制<textarea id="profile" maxlength="2000" placeholder="已学过什么？哪里卡住了？有多少时间？">' + esc(prefs.profile || '') + '</textarea></label>' +
     '<div class="flex spread">' + link('go:library', '已选 <span id="chosen">' + selected.size + '</span> 份资料') +
-    btn('generate','生成路径' + ic('arrow',16),'primary') + '</div></section>'
+    btn('generate','生成路径' + ic('arrow',16),'primary') + '</div>' +
+    (hub ? hub.renderAdaptiveWidget(prefs.goal || '', selected) : '') + '</section>'
 }
 function progress(i) {
   const s = i.indexStatus
@@ -175,13 +182,14 @@ function progress(i) {
     ' <progress value="' + s.done + '" max="' + s.total + '"></progress>') + '</small>'
 }
 function material(i, n) {
-  const pdf = i.kind === 'pdf'
+  const pdf = i.kind === 'pdf', md = i.kind === 'markdown'
+  const metaText = pdf ? i.pages + ' 页' : md ? (i.sections || i.chunks || 1) + ' 节笔记' : clock(i.duration) + (i.captions ? ' · 有字幕' : ' · 无字幕')
   return '<div class="row material"><input type="checkbox" data-select="' + i.id + '" aria-label="选入路径 ' + esc(i.name) + '" ' +
-    (selected.has(i.id) ? 'checked' : '') + '>' + btn('open:' + i.id, art(n, i.kind) +
-    '<div class="desc"><strong>' + esc(i.name) + '</strong><p>' + esc(i.series || (pdf ? 'PDF' : '视频')) +
-    ' · ' + (pdf ? i.pages + ' 页' : clock(i.duration) + (i.captions ? ' · 有字幕' : ' · 无字幕')) +
+    (selected.has(i.id) ? 'checked' : '') + '>' + btn('open:' + i.id, art(n, md ? 'pdf' : i.kind) +
+    '<div class="desc"><strong>' + esc(i.name) + '</strong><p>' + esc(i.series || (pdf ? 'PDF' : md ? 'Markdown 笔记' : '视频')) +
+    ' · ' + metaText +
     '</p><span id="progress-' + i.id + '">' + progress(i) + '</span></div>', 'lesson') +
-    (!pdf ? btn('subtitle:' + i.id,'字幕','quiet','导入或替换字幕') : '') + btn('delete:' + i.id,ic('close',16),'quiet','删除资料') + '</div>'
+    (!pdf && !md ? btn('subtitle:' + i.id,'字幕','quiet','导入或替换字幕') : '') + btn('delete:' + i.id,ic('close',16),'quiet','删除资料') + '</div>'
 }
 function materials() {
   const groups = [...new Set(library.items.map(i => i.series).filter(Boolean))]
@@ -237,8 +245,10 @@ function records() {
 function render() {
   shell()
   const grid = (left, right) => '<div class="layout"><div class="rail">' + left + '</div><div class="rail">' + right + '</div></div>'
-  $('#page').innerHTML = route === 'home' ? grid(banner() + pathPanel(), planner() + review()) :
-    route === 'library' ? grid(materials(),planner()) : route === 'path' ? grid(pathPanel(),planner() + planList()) : records()
+  $('#page').innerHTML = route === 'home' ? grid(banner() + pathPanel(), (hub ? hub.renderHomeSummaryCard() : '') + planner() + review()) :
+    route === 'library' ? grid(materials(),planner()) :
+    route === 'path' ? grid(pathPanel(),planner() + planList()) :
+    route === 'memory' ? (hub ? hub.renderMemoryPage() : '') : records()
   if (route === 'home') $('#page .hero').after(realReview)
   for (const key of ['goal','profile']) if ($('#' + key)) $('#' + key).oninput = e => { prefs[key] = e.target.value; save() }
   if ($('#filter')) {
@@ -276,7 +286,7 @@ for (const input of [$('#files'),$('#folder')]) input.onchange = () => {
   if (!all.length) return
   $('#picker').close()
   run('准备导入…', async () => {
-    const files = all.filter(f => /\.(pdf|mp4|webm|m4v|mov)$/i.test(f.name))
+    const files = all.filter(f => /\.(pdf|mp4|webm|m4v|mov|md|txt)$/i.test(f.name))
       .sort((a,b) => a.name.localeCompare(b.name,'zh-CN',{numeric:true}))
     if (!files.length) throw Error('没有找到支持的资料。为已有视频添加字幕请点击资料库中的「字幕」。')
     const stem = f => (f.webkitRelativePath || f.name).replace(/\.[^.]+$/, '')
@@ -299,6 +309,7 @@ for (const input of [$('#files'),$('#folder')]) input.onchange = () => {
       } catch (e) { failures.push(f.name + '：' + e.message) }
       if ($('#list')) $('#list').innerHTML = rows()
     }
+    if (hub) await hub.refreshLearnerData()
     render()
     const msg = '已导入并选中 ' + added.length + ' 份资料。'
     if (failures.length) throw Error(msg + failures.join('；'))
@@ -310,14 +321,17 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
   if (!entry && !quiz) return status('资料已删除。',true)
   $('#media')?.pause()
   tab = mode
+  const md = entry?.kind === 'markdown'
   current = {id, page:entry?.kind === 'pdf' ? anchor.page || 1 : undefined,
+    section: md ? anchor.section || entry.outline?.[0]?.section || 'L1' : undefined,
     time:entry?.kind === 'video' ? anchor.time ?? anchor.start ?? 0 : undefined, step:anchor.title ? anchor : null,
-    enhanced:entry?.enhanced}
+    enhanced:entry?.enhanced, kind: entry?.kind}
   results = []
   activeQuiz = quiz ? {quiz,attempt} : undefined
   const pdf = current.page
   $('#viewer').innerHTML = '<div class="flex spread heading"><div class="desc"><strong>' +
     esc(entry?.name || '资料已删除') + '</strong><p id="location"></p></div><div class="flex">' +
+    (entry ? btn('mark-skip','跳过此段','quiet','记录为自行跳过（不会误判为已掌握）') : '') +
     btn('companion',ic('layout'),'quiet',companionTitle()) + btn('settings',ic('settings'),'bookmark','模型设置') + btn('close',ic('close'),'bookmark','关闭') +
     '</div></div><div id="notice" role="status"></div><div class="reader">' +
     btn('awaken',ic('star',16),'quiet','唤起 AI 伴学') + '<section>' +
@@ -325,6 +339,7 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
       '<input id="number" aria-label="页码" type="number" min="1" max="' + entry.pages + '"> / ' + entry.pages +
       btn('next','下一页','outline') + btn('zoom','放大','quiet') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
       '<div id="sheet"><div class="paper"><img id="scan" alt="PDF 当前页"><div id="match" hidden></div><div id="annotations" aria-hidden="true"></div></div></div>' :
+      md ? '<div class="pageTools"><select id="md-section" aria-label="选择章节"></select><a id="original" target="_blank" rel="noopener">原文件 ↗</a></div><div id="md-sheet" class="md-sheet"><p class="blank">正在加载笔记…</p></div>' :
       '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div>') :
       '<p>原资料已删除，答题记录仍可查看。</p>') +
     (current.step ? '<div class="hint"><strong>' + esc(anchor.title) + '</strong><p>' + esc(anchor.reason || anchor.text || '') + '</p></div>' : '') +
@@ -359,6 +374,9 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
     $('#scan').onerror = () => status('页面加载失败，请尝试打开原 PDF。',true)
     $('#number').onchange = e => flip(Number(e.target.value))
     flip(pdf)
+  } else if (md && entry) {
+    $('#original').href = source(id) + '/file'
+    loadMarkdownReader(id, current.section)
   } else if (entry) {
     const player = $('#media')
     player.onerror = () => status('视频无法播放，请检查浏览器是否支持此编码。',true)
@@ -379,11 +397,34 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
   tutor()
 }
 function locate() {
-  const {id,page,time} = current
+  const {id,page,time,section} = current
   $('#location').textContent = where(current)
-  prefs.positions[id] = {page,time}
+  prefs.positions[id] = {page,time,section}
   prefs.last = id
   save()
+}
+async function loadMarkdownReader(id, targetSection) {
+  try {
+    const data = await request(source(id) + '/content')
+    if (current?.id !== id) return
+    const select = $('#md-section'), sheet = $('#md-sheet')
+    if (!select || !sheet) return
+    const secs = data.sections || []
+    select.innerHTML = secs.map(s => `<option value="${esc(s.section)}">${esc(s.headingPath)} (${esc(s.section)})</option>`).join('')
+    const show = secId => {
+      const found = secs.find(s => s.section === secId) || secs[0]
+      if (!found) return
+      current.section = found.section
+      select.value = found.section
+      sheet.innerHTML = `<div class="md-sec-head"><strong>${esc(found.headingPath)}</strong><small>${esc(found.section)}</small></div>` + renderAnswerMarkdown(found.text)
+      mountDynamic(sheet)
+      locate()
+    }
+    select.onchange = e => show(e.target.value)
+    show(targetSection)
+  } catch (e) {
+    if ($('#md-sheet')) $('#md-sheet').innerHTML = `<p class="error">${esc(e.message)}</p>`
+  }
 }
 
 // 划选驱动交互（issue #5 MVP）：pageselection 事件 → 选区气泡菜单。
@@ -786,7 +827,7 @@ function ask(quiz) {
     if (player && (player.readyState < 1 || player.seeking)) throw Error('视频定位中，请稍后重试。')
     const snapshot = current
     const question = arguments.length > 1 ? arguments[1] : quiz ? undefined : $('#query').value.trim()
-    const record = await post(quiz ? 'quiz' : 'ask',{...context(),id:current.id,page:current.page,time:player?.currentTime,question})
+    const record = await post(quiz ? 'quiz' : 'ask',{...context(),id:current.id,page:current.page,section:current.section,time:player?.currentTime,question})
     if (record.embeddedQuiz) historyData.quizzes.unshift(record.embeddedQuiz)
     historyData[quiz ? 'quizzes' : 'questions'].unshift(record)
     if (snapshot !== current || !$('#viewer').open) { render(); return '已保存至' + (quiz ? '测验' : '问答') + '记录。' }
@@ -804,7 +845,8 @@ function quizPanel() {
   const {quiz,attempt} = activeQuiz
   const title = '<h3 class="summary">随堂测验 · ' + where(quiz) + '</h3>'
   if (!quiz.questions) return title + '<p>' + esc(quiz.insufficient) + '</p>'
-  return title + (attempt ? '<p>' + date(attempt) + ' · 答对 ' + attempt.score + '/' + attempt.total + '</p>' : '') +
+  return title + (attempt?.learningUpdate?.nextAction && hub ? hub.renderNextActionBanner(attempt.learningUpdate.nextAction) : '') +
+    (attempt ? '<p>' + date(attempt) + ' · 答对 ' + attempt.score + '/' + attempt.total + '</p>' : '') +
     '<form id="quizForm">' + quiz.questions.map((q,i) => '<fieldset><legend>' + (i+1) + '. ' + esc(q.prompt) + '</legend>' +
       q.options.map((o,j) => {
         const picked = (attempt?.answers || activeQuiz.draft)?.[i] === j
@@ -815,17 +857,23 @@ function quizPanel() {
       '</fieldset>').join('') + (attempt ? '' : '<button class="primary">提交并保存记录</button>') + '</form>' + references(quiz)
 }
 document.addEventListener('submit', e => {
+  if (e.target.id === 'kf-alias-form' || e.target.classList.contains('kf-override-form')) {
+    e.preventDefault()
+    run('正在保存…', async () => { await hub?.handleFormSubmit(e.target) })
+    return
+  }
   if (e.target.id !== 'quizForm') return
   e.preventDefault()
   run('保存答题记录…',async () => {
     const snapshot = activeQuiz
     const answers = [...new FormData(e.target).values()].map(Number)
-    const attempt = await post('attempt',{quizId:snapshot.quiz.uuid,answers})
+    const attempt = await post('attempt',{quizId:snapshot.quiz.uuid,answers,learnerId:getActiveLearnerId()})
     historyData.attempts.unshift(attempt)
     snapshot.attempt = attempt
+    if (hub) await hub.refreshLearnerData()
     if (snapshot === activeQuiz && tab === 'quiz') { tutor(); $('#content').scrollTop = 0 }
     render()
-    return '已保存答题记录。'
+    return attempt.learningUpdate?.nextAction?.reason || '已保存答题记录并更新 FSRS 记忆状态。'
   })
 })
 
@@ -848,6 +896,17 @@ document.addEventListener('change', e => {
   rememberSelection()
 })
 document.addEventListener('click', e => {
+  const kfBtn = e.target.closest('[data-kf]')
+  if (kfBtn && hub) {
+    if (!e.target.closest('aside')) document.body.classList.remove('expanded')
+    run('正在处理…', async () => {
+      await hub.handleAction(kfBtn.dataset.kf, kfBtn, {
+        getGoal: () => prefs.goal || '',
+        getSelectedIds: () => [...selected]
+      })
+    })
+    return
+  }
   const button = e.target.closest('[data-a]')
   if (!e.target.closest('aside')) document.body.classList.remove('expanded')
   if (!button) return
@@ -907,8 +966,27 @@ document.addEventListener('click', e => {
         flip(hit.page,hit.bbox)
         $('#hits .on')?.classList.remove('on')
         button.classList.add('on')
-      }
-      else openReader(current.id,hit)
+      } else if (hit.section) {
+        loadMarkdownReader(current.id, hit.section)
+        $('#hits .on')?.classList.remove('on')
+        button.classList.add('on')
+      } else openReader(current.id,hit)
+      break
+    }
+    case 'mark-skip': {
+      if (!current) break
+      run('记录跳过状态…', async () => {
+        await post('learner/events', {
+          learnerId: getActiveLearnerId(),
+          eventType: 'skip',
+          materialId: current.id,
+          page: current.page ?? null,
+          section: current.section ?? null,
+          time: Number.isFinite(current.time) ? current.time : null
+        })
+        if (hub) await hub.refreshLearnerData()
+        return '已记为「自行跳过」（未作答验证，下次推荐将如实提示）。'
+      })
       break
     }
     case 'tab': tab = id; tutor(); break
@@ -990,7 +1068,14 @@ async function refreshProgress() {
   setTimeout(refreshProgress,5000)
 }
 run('正在打开学习空间…',async () => {
-  ;[library,historyData] = await Promise.all([request('/api/library'), request('/api/history')])
+  hub = createKnowledgeHub({
+    request,
+    post,
+    openAnchor: (id, anchor) => openReader(id, anchor),
+    status,
+    onRefresh: () => render()
+  })
+  ;[library,historyData] = await Promise.all([request('/api/library'), request('/api/history'), hub.refreshLearnerData()])
   selected = new Set(prefs.selected?.filter(item) ?? library.items.map(i => i.id))
   configure()
   render()

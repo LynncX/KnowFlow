@@ -172,6 +172,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       const assets = {
         '/': ['learn.html', 'text/html'],
         '/learn.js': ['learn.js', 'text/javascript'],
+        '/knowledge-hub.js': ['knowledge-hub.js', 'text/javascript'],
         '/skill-reminders.js': ['skill-reminders.js', 'text/javascript'],
         '/learn.css': ['learn.css', 'text/css'],
         '/demo': ['demo.html', 'text/html'],
