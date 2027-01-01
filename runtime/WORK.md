@@ -1,5 +1,7 @@
 # 并行任务包
 
+开工前先看[目标体验](../docs/EXPERIENCE.md)和[共同验收场景](../docs/ARCHITECTURE.md#本轮如何合并)。每个任务独立提交，PR 附测试结果及仍需集成的事项。
+
 从同一份包含 runtime 的基线建独立分支或 worktree。每人读 [README](README.md)、[接口](index.d.mts) 和测试。只写分配目录，新增独立入口 next.mjs、类型 next.d.mts 和目录内 *.test.mjs。先导出工厂，不改主入口；测试可以注入 openStore、journal 和 content。所有模块需可离线测试，无安装、无外部模型依赖。
 
 ## CodeBuddy — content/
