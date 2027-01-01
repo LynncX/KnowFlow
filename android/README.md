@@ -1,13 +1,6 @@
-# KnowFlow Android 移动端（Kotlin）
+# KnowFlow Android 联调（旧版）
 
-本目录为第二十届全国大学生软件创新大赛 Android 移动端工程，采用 **Kotlin 原生容器（WebView + Camera FileProvider + NetworkCallback）+ 离线优先移动学习界面（`/mobile`）+ 局域网/端云增量同步协议（`/api/sync/*`）** 架构。
-
-## 核心能力
-
-1. **端云安全配对**：桌面端生成 5 分钟有效的 6 位一次性配对码，Android 端换取 Bearer Token（服务端仅存 SHA-256 哈希）。
-2. **离线通勤刷复习**：联网拉取离线包后，断网仍可刷 FSRS 复习卡；`ConnectivityManager.NetworkCallback` 在恢复网络时自动触发离线队列幂等回传。
-3. **课堂现场拍板书**：通过原生 `onShowFileChooser` + `FileProvider` 调用手机相机拍摄黑板/PPT 并压缩上传，自动进入桌面端 SQLite FTS5 知识库检索。
-4. **多设备进度接续（Handoff）**：PC 阅读翻页自动上报断点，手机端一键接续到同一 PDF 页或 Markdown 章节。
+此客户端通过 WebView 加载旧服务的 `/mobile`，使用 `/api/sync/*` 同步。以下步骤仅用于维护旧客户端，不是[新内核](../runtime/README.md)的开发前置条件。
 
 ## 本地联调步骤
 
