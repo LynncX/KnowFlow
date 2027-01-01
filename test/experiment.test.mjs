@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { makeServer } from '../server.mjs';
-import { checkExperiment } from '../experiment.mjs';
+import { checkExperiment } from '../legacy/experiment.mjs';
 
 const PIXEL = Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////2gAMAwEAAhEDEQA/AFQAA//Z', 'base64');
 

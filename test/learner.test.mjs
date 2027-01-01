@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
-import { RATING, evaluateMemory, retrievability, scheduleReview } from '../fsrs.mjs';
+import { RATING, evaluateMemory, retrievability, scheduleReview } from '../legacy/fsrs.mjs';
 import { makeServer } from '../server.mjs';
 
 const DAY = 86_400_000;

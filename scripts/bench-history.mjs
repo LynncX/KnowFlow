@@ -12,7 +12,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 const before = process.argv.includes('--before');
 const root = new URL(before ? '../.temp/render-before/' : '../', import.meta.url);
 const { makeServer } = await import(new URL('server.mjs', root));
-const { makeVariant } = await import(new URL('variants.mjs', root));
+const { makeVariant } = await import(new URL(before ? 'variants.mjs' : 'legacy/variants.mjs', root));
 const median = values => Number(values.sort((a, b) => a - b)[Math.floor(values.length / 2)].toFixed(2));
 const directory = await mkdtemp(join(tmpdir(), 'knowflow-bench-'));
 const now = new Date(2026, 11, 25, 12).getTime();

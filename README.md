@@ -20,6 +20,6 @@ node --test runtime/*/*.test.mjs
 <details>
 <summary>仅在维护旧应用时需要</summary>
 
-根目录的 server.mjs 和 [Android 客户端](android/README.md) 尚未接入新内核。运行 `node server.mjs`，打开 [本地应用](http://127.0.0.1:8787/)。资料处理依赖 Poppler 和 FFmpeg，模型配置见 [.env.example](.env.example)。
+根目录的 server.mjs、[旧后端模块](legacy/) 和 [Android 客户端](android/README.md) 尚未接入新内核。运行 `node server.mjs`，打开 [本地应用](http://127.0.0.1:8787/)。资料处理依赖 Poppler 和 FFmpeg，模型配置见 [.env.example](.env.example)。
 
 </details>

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
 const before = process.argv.includes('--before');
-const { openPractice } = await import(before ? '../.temp/multi-metrics/before/practice.mjs' : '../practice.mjs');
+const { openPractice } = await import(before ? '../.temp/multi-metrics/before/practice.mjs' : '../legacy/practice.mjs');
 const learner = 'me', now = new Date(2026, 11, 25, 12).getTime();
 const warmup = 5, iterations = 31;
 const id = (i, type = 1) => type + '0000000-0000-4000-8000-' + String(i).padStart(12, '0');

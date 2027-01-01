@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openPractice } from '../practice.mjs';
+import { openPractice } from '../legacy/practice.mjs';
 import { DatabaseSync } from 'node:sqlite';
 
 test('最新诊断原件已失效时，按点回退到仍可作答的上一轮', async t => {

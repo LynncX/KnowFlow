@@ -3,8 +3,8 @@ import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openPractice } from '../practice.mjs';
-import { makeVariant } from '../variants.mjs';
+import { openPractice } from '../legacy/practice.mjs';
+import { makeVariant } from '../legacy/variants.mjs';
 
 test('同点新一轮隔日通过后，队列可继续更早的追问', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'kf-topics-'));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { withReader } from './browser-fixture.mjs';
-import { makeExchangeVariant } from '../exchange.mjs';
-import { makeVariant } from '../variants.mjs';
+import { makeExchangeVariant } from '../legacy/exchange.mjs';
+import { makeVariant } from '../legacy/variants.mjs';
 
 const stability = 'selection-sort-stability', exchange = 'selection-sort-exchange';
 let now = new Date(2026, 11, 31, 23).getTime();

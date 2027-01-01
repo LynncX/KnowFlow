@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findSortPages } from '../anchors.mjs';
+import { findSortPages } from '../legacy/anchors.mjs';
 
 const definition = '排序的稳定性\n相同关键字的各条记录，应保持原来的相对次序。';
 const exchange = '简单选择排序的首轮交换\n最小值是 1，它和第一项 3A 交换位置。第二轮两个数相等，不交换。';

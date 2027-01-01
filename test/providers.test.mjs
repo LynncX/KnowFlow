@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { configuredAI, createAI, textBlock, imageBlock } from '../ai.mjs';
+import { configuredAI, createAI, textBlock, imageBlock } from '../legacy/ai.mjs';
 
 const baseUrl = 'https://gateway.example/prefix/v1/';
 const model = 'test-model';

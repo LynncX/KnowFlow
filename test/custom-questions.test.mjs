@@ -4,9 +4,9 @@ import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createAI, imageBlock } from '../ai.mjs';
-import { frameImage } from '../media.mjs';
-import { generateQuestions } from '../custom-questions.mjs';
+import { createAI, imageBlock } from '../legacy/ai.mjs';
+import { frameImage } from '../legacy/media.mjs';
+import { generateQuestions } from '../legacy/custom-questions.mjs';
 
 const questions = ['先放入 A 再放 B，谁先出队？', 'B 后再插入 C，谁在队尾？', '从 D、C、B、A 依次出队，谁最后离开？']
   .map((prompt, index) => ({ prompt, options: ['A', 'B', 'C', 'D'], answer: [0, 2, 0][index], explanation: '队列遵守先进先出。' }));

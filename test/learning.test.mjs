@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { learn } from '../learning.mjs';
-import { openHistory } from '../history.mjs';
-import { stopIndex } from '../media.mjs';
+import { learn } from '../legacy/learning.mjs';
+import { openHistory } from '../legacy/history.mjs';
+import { stopIndex } from '../legacy/media.mjs';
 
 test('long textbook: model can expand a cropped hit; tool scope, page limits and history are enforced', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'knowflow-context-'));

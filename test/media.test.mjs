@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startIndex, indexStatus, stopIndex, pageText, searchMedia, segments } from '../media.mjs';
-import { parseOutline } from '../media-tools.mjs';
+import { startIndex, indexStatus, stopIndex, pageText, searchMedia, segments } from '../legacy/media.mjs';
+import { parseOutline } from '../legacy/media-tools.mjs';
 
 test('nested PDF bookmarks keep physical page numbers and skip invalid destinations', () => {
   assert.deepEqual(parseOutline(

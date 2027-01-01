@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeVariant } from '../variants.mjs';
+import { makeVariant } from '../legacy/variants.mjs';
 
 test('首套采用方案中的两道变式，正确答案与交换轮次一致', () => {
   const questions = makeVariant(0);

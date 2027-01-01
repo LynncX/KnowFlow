@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { makeServer } from '../server.mjs';
-import { makeVariant } from '../variants.mjs';
+import { makeVariant } from '../legacy/variants.mjs';
 
 const stability = 'selection-sort-stability', exchange = 'selection-sort-exchange';
 const midnight = new Date(2027, 0, 1).getTime();
@@ -63,7 +63,7 @@ test('HTTP 同一档案两点独立判分、重练和编号，跨午夜重启后
   assert.equal(state(ongoing, exchange).activeId, second.sessionId);
   assert.equal((await api('reviews?learner=me&skill=' + exchange)).activeId, second.sessionId);
 
-  const { makeExchangeVariant } = await import('../exchange.mjs');
+  const { makeExchangeVariant } = await import('../legacy/exchange.mjs');
   function key(session, skill, index) {
     assert.equal(session.skill, skill);
     const questions = skill === exchange ? makeExchangeVariant(index) : makeVariant(index);

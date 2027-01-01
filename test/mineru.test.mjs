@@ -6,7 +6,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { makeServer } from '../server.mjs';
-import { cleanLatex, parseMiddle, readPageObjects } from '../mineru.mjs';
+import { cleanLatex, parseMiddle, readPageObjects } from '../legacy/mineru.mjs';
 
 test('cleanLatex 折叠数字伪影空格，不动 LaTeX 结构', () => {
   assert.equal(cleanLatex('0 . 3 6 8'), '0.368');

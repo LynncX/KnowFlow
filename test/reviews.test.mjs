@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { makeServer } from '../server.mjs';
-import { makeVariant } from '../variants.mjs';
+import { makeVariant } from '../legacy/variants.mjs';
 
 test('HTTP: 换例、订正与重练分开计分，次日零点开放复习，跨重启和档案独立', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'knowflow-reviews-'));

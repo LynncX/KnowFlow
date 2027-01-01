@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const before = process.argv.includes('--before');
 const root = new URL(before ? '../.temp/render-before/' : '../', import.meta.url);
 const { makeServer } = await import(new URL('server.mjs', root));
-const { pageImage } = await import(new URL('media.mjs', root));
+const { pageImage } = await import(new URL(before ? 'media.mjs' : 'legacy/media.mjs', root));
 const reference = await pageImage(fileURLToPath(new URL('public/selection-sort.pdf', root)), 1);
 assert.ok(reference.length > 0);
 const children = channel('child_process');

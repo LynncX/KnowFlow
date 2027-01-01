@@ -12,7 +12,7 @@
 //     --data .knowflow --item b61c3520-f2b6-4550-9195-6ebf9df0dd73 --first-page 361
 import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { parseMiddle } from '../mineru.mjs';
+import { parseMiddle } from '../legacy/mineru.mjs';
 
 function arg(name) {
   const index = process.argv.indexOf('--' + name);

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { makeServer } from '../server.mjs';
-import { deepSeek, checkQuiz, checkPlan } from '../ai.mjs';
+import { deepSeek, checkQuiz, checkPlan } from '../legacy/ai.mjs';
 
 function samplePdf() {
   const stream = text => `<< /Length ${text.length} >>\nstream\n${text}\nendstream`;

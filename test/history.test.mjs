@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openPractice } from '../practice.mjs';
+import { openPractice } from '../legacy/practice.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { makeServer } from '../server.mjs';

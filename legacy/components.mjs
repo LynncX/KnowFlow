@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 
 // 服务端 KaTeX 渲染（vendored，零网络）：模型只输出 LaTeX，宿主渲染成受信 HTML。
 const require = createRequire(import.meta.url);
-const katex = require('./public/vendor/katex/katex.min.js');
+const katex = require('../public/vendor/katex/katex.min.js');
 
 const MAX_BLOCKS = 6;
 const MAX_HTML_CHARS = 16_384;

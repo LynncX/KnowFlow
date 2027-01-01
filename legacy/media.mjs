@@ -3,7 +3,7 @@
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { createEvidenceSearch, parseOCR, INDEX_VERSION } from './evidence/index.mjs';
+import { createEvidenceSearch, parseOCR, INDEX_VERSION } from '../evidence/index.mjs';
 import { fingerprint, frameImage, pageImage, run, transcript, videoSegments } from './media-tools.mjs';
 import { cleanExtractedText } from './text.mjs';
 export { inspect, parseCaptions, parseMarkdownSections, frameImage, pageImage, transcript, videoSegments } from './media-tools.mjs';

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { inspect } from '../media.mjs';
+import { inspect } from '../legacy/media.mjs';
 import {
   exchangeLesson, exchangeAdvice, makeExchangeVariant, exchangeFeedback, findRulePage
-} from '../exchange.mjs';
+} from '../legacy/exchange.mjs';
 
 const pages = { definition: 1, exchange: 3 };
 

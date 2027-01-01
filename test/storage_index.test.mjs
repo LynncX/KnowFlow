@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { makeServer } from '../server.mjs';
-import { cleanExtractedText, extractConceptCandidates } from '../text.mjs';
+import { cleanExtractedText, extractConceptCandidates } from '../legacy/text.mjs';
 
 function samplePdf(pageTexts) {
   const esc = s => s.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { createPageCache } from '../page-cache.mjs';
+import { createPageCache } from '../legacy/page-cache.mjs';
 
 const lesson = { id: 'a', name: '学习.pdf', kind: 'pdf', pages: ['', '', ''] };
 async function fixture(t, options = {}) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { makeVariant } from '../variants.mjs';
+import { makeVariant } from '../legacy/variants.mjs';
 import { withReader } from './browser-fixture.mjs';
 
 let now = new Date(2026, 11, 31, 22, 30).getTime();

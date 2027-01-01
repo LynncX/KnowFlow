@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { makeServer } from '../server.mjs';
-import { isPrivateHost } from '../sync.mjs';
+import { isPrivateHost } from '../legacy/sync.mjs';
 
 test('isPrivateHost accepts loopback and RFC1918 LAN ranges while rejecting public hosts', () => {
   assert.equal(isPrivateHost('127.0.0.1:8787'), true);
