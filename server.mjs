@@ -20,6 +20,7 @@ import { generateQuestions } from './legacy/custom-questions.mjs';
 import { KnowFlowStore } from './legacy/db.mjs';
 import { LearnerEngine } from './legacy/learner.mjs';
 import { SyncEngine, isPrivateHost, listLanAddresses } from './legacy/sync.mjs';
+import { AnnotationStore } from './legacy/annotations.mjs';
 import { generateExperiment } from './legacy/experiment.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -92,6 +93,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   await store.migrateLegacyDirectory(directory, buildMaterialIndex);
   const learner = new LearnerEngine(store);
   const sync = new SyncEngine(store, learner, directory);
+  const annotations = new AnnotationStore(store, learner);
   const library = new Map();
   let writing = false, generating = false;
   for (const item of store.listMaterials()) {
@@ -192,6 +194,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/demo.css': ['demo.css', 'text/css'],
         '/demo.js': ['demo.js', 'text/javascript'],
         '/page-text.js': ['page-text.js', 'text/javascript'],
+        '/annotations.js': ['annotations.js', 'text/javascript'],
         '/experiment.mjs': ['experiment.mjs', 'text/javascript'],
         '/root-locus.mjs': ['root-locus.mjs', 'text/javascript'],
         '/mark.svg': ['mark.svg', 'image/svg+xml'],
@@ -339,6 +342,49 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           return json(res, 200, practice.retest(data, questions));
         }
         return json(res, 201, practice.startSort(get(data.id), data));
+      }
+      if (method === 'GET' && p === '/api/annotations') {
+        const materialId = words(url.searchParams.get('materialId'), 64);
+        const lid = words(url.searchParams.get('learnerId'), 64) || 'me';
+        const sha256 = words(url.searchParams.get('sha256'), 80);
+        const rawPage = url.searchParams.get('page');
+        const page = rawPage ? Number(rawPage) : null;
+        try { return json(res, 200, { annotations: annotations.list({ learnerId: lid, materialId, sha256, page }) }); }
+        catch (e) { fail(400, e.message); }
+      }
+      if (method === 'POST' && p === '/api/annotations') {
+        const data = await body(req, 64_000);
+        try {
+          return json(res, 201, annotations.create({
+            learnerId: words(data.learnerId, 64) || 'me',
+            materialId: words(data.materialId, 64),
+            sha256: words(data.sha256, 80),
+            page: Number(data.page),
+            exact: data.exact,
+            prefix: data.prefix,
+            suffix: data.suffix,
+            rects: data.rects,
+            intent: words(data.intent, 24) || 'highlight',
+            note: data.note,
+            now: now()
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      const annMatch = /^\/api\/annotations\/(ann_[\da-f-]+)$/.exec(p);
+      if (annMatch && method === 'PATCH') {
+        const data = await body(req, 16_000);
+        try {
+          return json(res, 200, annotations.update(annMatch[1], {
+            learnerId: words(data.learnerId, 64) || 'me',
+            intent: data.intent !== undefined ? words(data.intent, 24) : undefined,
+            note: data.note,
+            now: now()
+          }));
+        } catch (e) { fail(400, e.message); }
+      }
+      if (annMatch && method === 'DELETE') {
+        const lid = words(url.searchParams.get('learnerId'), 64) || 'me';
+        return json(res, 200, annotations.remove(annMatch[1], { learnerId: lid }));
       }
       if (method === 'GET' && p === '/api/library') {
         const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);

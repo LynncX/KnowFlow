@@ -1,5 +1,6 @@
 import { watchReviews } from './skill-reminders.js'
 import { bindPageSelection, overlayPageText, overlayPageObjects } from './page-text.js'
+import { createAnnotationLayer } from './annotations.js'
 import { createKnowledgeHub, getActiveLearnerId } from './knowledge-hub.js'
 import { mountRootLocus } from './root-locus.mjs'
 import { mountExperiment } from './experiment.mjs'
@@ -447,14 +448,66 @@ async function loadMarkdownReader(id, targetSection) {
   }
 }
 
-// 划选驱动交互（issue #5 MVP）：pageselection 事件 → 选区气泡菜单。
-// 解释/考考我走既有 ask/quiz 管道（自动带页码+选区原文）；提问把选区放进输入框。批注层留待下一批。
-function showBubble({ page, text }) {
+// 划选驱动交互（issue #5）：pageselection 事件 → 选区气泡菜单 + 意图驱动批注层。
+// 原则：高亮不等于知识点；仅显式标记「想记住」才进入 FSRS 复习队列。
+let lastSelection = null
+const annotationLayer = createAnnotationLayer({
+  request,
+  post,
+  getLearnerId: getActiveLearnerId,
+  getViewer: () => $('#viewer'),
+  onExplain: ann => {
+    if ($('#viewer').dataset.companion === 'hide') setCompanion('float')
+    const quoted = '（第' + ann.page + '页批注）「' + ann.exact + '」' + (ann.note ? '，我的便签：' + ann.note : '')
+    ask(false, '请解释这段内容，用我当前的进度能听懂的话：' + quoted)
+  },
+  onQuiz: ann => {
+    if ($('#viewer').dataset.companion === 'hide') setCompanion('float')
+    const quoted = '（第' + ann.page + '页批注）「' + ann.exact + '」' + (ann.note ? '，我的便签：' + ann.note : '')
+    ask(true, '考考我这段内容：' + quoted)
+  },
+  onStatus: status,
+  onReviewPromoted: async () => {
+    if (hub) await hub.refreshLearnerData()
+  }
+})
+
+async function saveSelectionHighlight(detail, openNoteEditor = false) {
+  if (!current?.id || !detail?.text) return
+  const entry = item(current.id)
+  if (!entry) return
+  try {
+    await annotationLayer.create({
+      host: $('#annotations'),
+      item: entry,
+      page: detail.page || current.page,
+      text: detail.text,
+      rects: detail.rects || [],
+      prefix: detail.prefix || '',
+      suffix: detail.suffix || '',
+      intent: 'highlight',
+      openNoteEditor
+    })
+    getSelection?.()?.removeAllRanges?.()
+    if (!openNoteEditor) status('已高亮（点击高亮可切换重点 / 没懂 / 想记住或添加便签）。')
+  } catch (err) {
+    status(err.message, true)
+  }
+}
+
+function showBubble(detail) {
   hideBubble()
+  const { page, text } = detail
+  lastSelection = detail
   const bubble = $('#selbubble')
   const short = text.length > 60 ? text.slice(0, 60) + '…' : text
-  bubble.innerHTML = '<strong>' + esc(short) + '</strong><div class="flex">' +
-    btn('sel-explain','✨ 解释','primary') + btn('sel-quiz','🎯 考考我','outline') + btn('sel-experiment','生成实验','outline') + btn('sel-ask','💬 提问','outline') + '</div>'
+  bubble.innerHTML = '<strong>' + esc(short) + '</strong><div class="flex wrap">' +
+    btn('sel-highlight','🖍 高亮','outline','高亮 (快捷键 H)') +
+    btn('sel-note','📝 便签','outline','高亮并写便签 (快捷键 N)') +
+    btn('sel-explain','✨ 解释','primary','解释 (快捷键 E)') +
+    btn('sel-quiz','🎯 考考我','outline','考考我 (快捷键 T)') +
+    btn('sel-experiment','✦ 实验','outline') +
+    btn('sel-ask','💬 提问','outline') + '</div>'
   bubble.hidden = false
   const range = getSelection?.()?.rangeCount ? getSelection().getRangeAt(0).getBoundingClientRect() : null
   const rect = bubble.getBoundingClientRect()
@@ -470,6 +523,8 @@ function showBubble({ page, text }) {
     if (!action) return
     const bubbleButton = e.target.closest('[data-a]')
     hideBubble()
+    if (action === 'sel-highlight') { saveSelectionHighlight(detail, false); return }
+    if (action === 'sel-note') { saveSelectionHighlight(detail, true); return }
     if (action === 'sel-experiment') { openLivingLab(bubbleButton, { kind: 'selection', text: text.slice(0, 2000) }, '划选文本'); return }
     const quoted = '（第' + page + '页选区）「' + text + '」'
     const wake = () => { if ($('#viewer').dataset.companion === 'hide') setCompanion('float') }
@@ -879,6 +934,9 @@ function closeLivingLab() {
 }
 
 document.addEventListener('click', e => {
+  if (annotationLayer.isPopoverOpen() && !e.target.closest('#ann-popover') && !e.target.closest('.ann-rect,.ann-chip')) {
+    annotationLayer.closePopover()
+  }
   if (!$('#selbubble')?.hidden && !e.target.closest('#selbubble')) {
     // 拖拽划选结束也会派发 click（选区未折叠），这是显示气泡的来源，不能关
     if (!getSelection()?.isCollapsed) return
@@ -887,14 +945,20 @@ document.addEventListener('click', e => {
 }, true)
 document.addEventListener('keydown', e => {
   const bubble = $('#selbubble')
-  if (e.key === 'Escape' && bubble && !bubble.hidden) { e.preventDefault(); e.stopPropagation(); hideBubble(); return }
+  if (e.key === 'Escape') {
+    if (annotationLayer.isPopoverOpen()) { e.preventDefault(); e.stopPropagation(); annotationLayer.closePopover(); return }
+    if (bubble && !bubble.hidden) { e.preventDefault(); e.stopPropagation(); hideBubble(); return }
+  }
   if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName ?? '')) return
   if (!$('#viewer')?.open || (bubble && bubble.hidden)) return
-  const text = String(getSelection?.() ?? '').trim()
+  const text = lastSelection?.text || String(getSelection?.() ?? '').trim()
   if (!text) return
-  if (e.key === 'e' || e.key === 'E') { hideBubble(); if ($('#viewer').dataset.companion === 'hide') setCompanion('float'); ask(false, '请解释这段内容，用我当前的进度能听懂的话：（第' + current.page + '页选区）「' + text.slice(0, 300) + '」') }
-  else if (e.key === 'q' || e.key === 'Q') { hideBubble(); if ($('#viewer').dataset.companion === 'hide') setCompanion('float'); ask(true, '考考我这段内容：（第' + current.page + '页选区）「' + text.slice(0, 300) + '」') }
+  const k = e.key.toLowerCase()
+  if (k === 'h') { e.preventDefault(); hideBubble(); saveSelectionHighlight(lastSelection || { page: current.page, text, rects: [] }, false) }
+  else if (k === 'n') { e.preventDefault(); hideBubble(); saveSelectionHighlight(lastSelection || { page: current.page, text, rects: [] }, true) }
+  else if (k === 'e') { e.preventDefault(); hideBubble(); if ($('#viewer').dataset.companion === 'hide') setCompanion('float'); ask(false, '请解释这段内容，用我当前的进度能听懂的话：（第' + current.page + '页选区）「' + text.slice(0, 300) + '」') }
+  else if (k === 't' || k === 'q') { e.preventDefault(); hideBubble(); if ($('#viewer').dataset.companion === 'hide') setCompanion('float'); ask(true, '考考我这段内容：（第' + current.page + '页选区）「' + text.slice(0, 300) + '」') }
 })
 
 // AI 伴学栏三态：hide 沉浸 / float 浮层 / dock 分栏。偏好记忆在 prefs（localStorage）。
@@ -915,12 +979,16 @@ function setCompanion(state) {
 }
 function flip(page, bbox) {
   closeLivingLab()
+  hideBubble()
+  annotationLayer.closePopover()
+  lastSelection = null
   const max = item(current.id).pages
   if (!Number.isInteger(page) || page < 1 || page > max) page = current.page
   current.page = page
   $('#number').value = page
   const box = $('#match')
   box.hidden = true
+  $('#annotations')?.replaceChildren()
   const token = ++scanRequest
   $('#scan').onload = () => {
     const fresh = () => token === scanRequest
@@ -928,6 +996,8 @@ function flip(page, bbox) {
       .catch(error => console.warn(`第 ${page} 页文字层：` + error.message))
     if (current.enhanced) overlayPageObjects($('#scan').parentElement, current, page, fresh)
       .catch(error => console.warn(`第 ${page} 页增强层：` + error.message))
+    annotationLayer.load($('#annotations'), item(current.id), page, fresh)
+      .catch(error => console.warn(`第 ${page} 页批注层：` + error.message))
     if (!bbox) return
     const [x,y,right,bottom] = bbox
     box.style.inset = [y,1-right,1-bottom,x].map(v => 100*v + '%').join(' ')
@@ -1474,6 +1544,9 @@ document.addEventListener('click', e => {
 })
 $('#viewer').onclose = () => {
   closeLivingLab()
+  hideBubble()
+  annotationLayer.closePopover()
+  lastSelection = null
   $('#media')?.pause()
   $('#viewer').replaceChildren()
   current = activeQuiz = undefined
