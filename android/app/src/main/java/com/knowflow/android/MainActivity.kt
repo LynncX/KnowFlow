@@ -12,7 +12,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.speech.RecognizerIntent
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
@@ -34,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var pendingCameraUri: Uri? = null
+    private var pendingWebPermission: PermissionRequest? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -64,6 +67,40 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         if (!granted) {
             Toast.makeText(this, "未授予相机权限，将从相册选择照片。", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private val audioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingWebPermission
+        pendingWebPermission = null
+        if (pending != null) {
+            if (granted) {
+                val allowed = pending.resources.filter {
+                    it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                        (it == PermissionRequest.RESOURCE_VIDEO_CAPTURE && hasPermission(Manifest.permission.CAMERA))
+                }.toTypedArray()
+                if (allowed.isNotEmpty()) pending.grant(allowed) else pending.deny()
+            } else {
+                pending.deny()
+                Toast.makeText(this, "未授予麦克风权限，无法使用语音输入。", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private val voiceInputLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != RESULT_OK) return@registerForActivityResult
+        val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        val spoken = matches?.firstOrNull()?.trim().orEmpty()
+        if (spoken.isNotEmpty()) {
+            val payload = JSONObject().put("text", spoken).put("source", "android-native").toString()
+            webView.evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('knowflow:native-voice',{detail:$payload}));",
+                null
+            )
         }
     }
 
@@ -105,6 +142,31 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback = callback
                 launchCaptureOrPicker(params)
                 return true
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest) {
+                runOnUiThread {
+                    if (!isTrustedServerOrigin(request.origin)) {
+                        request.deny()
+                        return@runOnUiThread
+                    }
+                    val wanted = request.resources.filter {
+                        it == PermissionRequest.RESOURCE_AUDIO_CAPTURE ||
+                            it == PermissionRequest.RESOURCE_VIDEO_CAPTURE
+                    }.toTypedArray()
+                    if (wanted.isEmpty()) {
+                        request.deny()
+                        return@runOnUiThread
+                    }
+                    val needsAudio = wanted.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                    if (needsAudio && !hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                        pendingWebPermission?.deny()
+                        pendingWebPermission = request
+                        audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                        return@runOnUiThread
+                    }
+                    request.grant(wanted)
+                }
             }
         }
 
@@ -160,6 +222,24 @@ class MainActivity : AppCompatActivity() {
         fileChooserLauncher.launch(chooser)
     }
 
+    private fun hasPermission(permission: String): Boolean {
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun isTrustedServerOrigin(origin: Uri?): Boolean {
+        if (origin == null) return false
+        val expected = runCatching { Uri.parse(serverBaseUrl()) }.getOrNull() ?: return false
+        val sameScheme = origin.scheme.equals(expected.scheme, ignoreCase = true)
+        val sameHost = origin.host.equals(expected.host, ignoreCase = true)
+        val samePort = origin.port == expected.port
+        return sameScheme && sameHost && samePort
+    }
+
+    private fun hasNativeSpeechRecognizer(): Boolean {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        return intent.resolveActivity(packageManager) != null
+    }
+
     private fun isOnline(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val net = cm.activeNetwork ?: return false
@@ -189,6 +269,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingWebPermission?.deny()
+        pendingWebPermission = null
         networkCallback?.let { runCatching { connectivityManager?.unregisterNetworkCallback(it) } }
         super.onDestroy()
     }
@@ -203,7 +285,31 @@ class MainActivity : AppCompatActivity() {
                 put("sdkInt", Build.VERSION.SDK_INT)
                 put("serverUrl", serverBaseUrl())
                 put("online", isOnline())
+                put("nativeVoice", hasNativeSpeechRecognizer())
+                put("audioPermission", hasPermission(Manifest.permission.RECORD_AUDIO))
             }.toString()
+        }
+
+        @JavascriptInterface
+        fun hasNativeVoice(): Boolean = hasNativeSpeechRecognizer()
+
+        @JavascriptInterface
+        fun startVoiceInput(lang: String?) {
+            val locale = lang?.trim().takeIf { !it.isNullOrEmpty() } ?: "zh-CN"
+            runOnUiThread {
+                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "请说出你的学习问题或课堂便签")
+                }
+                if (intent.resolveActivity(packageManager) == null) {
+                    Toast.makeText(this@MainActivity, "当前设备未安装系统语音识别服务，请使用键盘输入。", Toast.LENGTH_SHORT).show()
+                    return@runOnUiThread
+                }
+                runCatching { voiceInputLauncher.launch(intent) }.onFailure {
+                    Toast.makeText(this@MainActivity, "无法启动系统语音识别。", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
 
         @JavascriptInterface
