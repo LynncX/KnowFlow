@@ -137,6 +137,12 @@ article button{margin:8px 8px 8px 0}
 .zoom #scan{width:160%}
 video{width:100%;max-height:64dvh;background:#101231;border-radius:14px}
 #clip{font-size:13px;color:var(--muted);margin:12px 0}
+.video-transcript{margin-top:10px;border:1px solid #e5e7f2;border-radius:12px;padding:10px 12px;background:#fafbff}
+.vt-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.vt-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;margin-top:8px}
+.vt-row{display:flex;align-items:flex-start;gap:10px;width:100%;text-align:left;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:#2c3350;font:inherit;font-size:13px;line-height:1.5;cursor:pointer}
+.vt-row:hover{background:#edf2ff}
+.vt-row time{flex:none;font-family:ui-monospace,monospace;font-size:12px;color:var(--blue);padding-top:1px}
 .hint{margin-top:10px;overflow-wrap:anywhere}
 .hint p{margin:5px 0}
 .companion{padding:14px;background:#f5f6fd;border-radius:15px;display:flex;flex-direction:column;height:calc(90dvh - 115px);min-height:350px}

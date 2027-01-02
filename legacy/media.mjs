@@ -50,13 +50,25 @@ function segmentRows(item) {
   return videoSegments(item.duration).map(({start,end}) => ({ start, end,
     sample: Math.min(start + (end-start)*.4, start+25) }));
 }
+export function spokenText(item, start, end, limit = 3000) {
+  const caption = transcript(item.cues ?? [], start, end, limit);
+  if (caption) return { text: caption, source: 'captions' };
+  const asr = transcript(item.transcript ?? [], start, end, limit);
+  if (asr) return { text: asr, source: 'asr' };
+  return { text: '', source: '' };
+}
+
 export function segments(item) {
   const index = indexes.get(item);
   return segmentRows(item).map(({start,end,sample},i) => {
-    const caption = transcript(item.cues, start, end, 3000);
+    const spoken = spokenText(item, start, end, 3000);
     const ocr = index?.content.get(i+1);
-    return { start, end, sample, title: item.name, text: caption || (ocr ? asText(ocr) : ''),
-      source: caption ? 'captions' : ocr ? 'frame' : 'timeline' };
+    const ocrText = ocr ? asText(ocr) : '';
+    const text = spoken.text
+      ? (ocrText && !spoken.text.includes(ocrText.slice(0, 20)) ? `${spoken.text}\n${ocrText}` : spoken.text)
+      : ocrText;
+    return { start, end, sample, title: item.name, text,
+      source: spoken.source || (ocrText ? 'frame' : 'timeline') };
   });
 }
 
@@ -137,7 +149,7 @@ async function prepare(index) {
   index.engine = process.env.TESSERACT || (await access(local).then(() => local, () => 'tesseract'));
   const pdf = item.kind === 'pdf';
   if (!pdf) index.rows = segmentRows(item);
-  if ((!pdf && item.cues.length) || (pdf && item.pages.every(useful))) {
+  if ((!pdf && ((item.cues?.length ?? 0) > 0 || (item.transcript?.length ?? 0) > 0)) || (pdf && item.pages.every(useful))) {
     index.done = index.total;
     index.state = 'ready';
     return;
@@ -341,10 +353,12 @@ export function buildMaterialIndex(item, ocrMap = null) {
     const segs = videoSegments(item.duration);
     for (let i = 0; i < segs.length; i++) {
       const { start, end } = segs[i];
-      const caption = transcript(item.cues ?? [], start, end, 4000);
+      const spoken = spokenText(item, start, end, 4000);
       const ocrPage = ocrMap?.get(i + 1);
       const ocrText = ocrPage?.lines?.length ? asText(ocrPage) : '';
-      const text = caption || ocrText;
+      const text = spoken.text
+        ? (ocrText && !spoken.text.includes(ocrText.slice(0, 20)) ? `${spoken.text}\n画面 OCR：${ocrText}` : spoken.text)
+        : ocrText;
       const label = `${Math.floor(start / 60)}:${String(Math.floor(start % 60)).padStart(2, '0')}–${Math.floor(end / 60)}:${String(Math.floor(end % 60)).padStart(2, '0')}`;
       chunks.push({
         id: `${item.id}:v${i + 1}`,

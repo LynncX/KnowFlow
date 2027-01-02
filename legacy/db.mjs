@@ -118,6 +118,8 @@ function hydrateMaterialRow(row) {
     duration: row.duration,
     stream: row.video_stream,
     cues: meta.cues ?? [],
+    transcript: meta.transcript ?? [],
+    transcriptMeta: meta.transcriptMeta ?? null,
     sections: meta.sections,
     sample: Boolean(meta.sample),
     outline: JSON.parse(row.outline_json || '[]'),
@@ -338,6 +340,8 @@ export class KnowFlowStore {
     const meta = {
       ...(item.pages ? { pages: item.pages } : {}),
       ...(item.cues ? { cues: item.cues } : {}),
+      ...(item.transcript?.length ? { transcript: item.transcript } : {}),
+      ...(item.transcriptMeta ? { transcriptMeta: item.transcriptMeta } : {}),
       ...(item.sections ? { sections: item.sections } : {}),
       ...(item.sample ? { sample: true } : {})
     };
