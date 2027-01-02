@@ -1,6 +1,7 @@
 import { watchReviews } from './skill-reminders.js'
 import { bindPageSelection, overlayPageText, overlayPageObjects } from './page-text.js'
 import { createKnowledgeHub, getActiveLearnerId } from './knowledge-hub.js'
+import { bindHoldToSpeak } from './voice-input.js'
 import { mountRootLocus } from './root-locus.mjs'
 import { mountExperiment } from './experiment.mjs'
 let scanRequest = 0
@@ -958,13 +959,42 @@ function tutor() {
     search('')
   } else {
     panel.innerHTML = '<div id="conversation"></div><form id="askForm">' +
-      '<textarea id="query" placeholder="针对当前位置提问…" required maxlength="1500"></textarea><div class="flex spread">' +
-      btn('quiz',ic('star',16) + '出题','outline') + '<button class="primary">提问 ' + ic('arrow') + '</button></div></form>'
+      '<textarea id="query" placeholder="针对当前位置提问，或按住语音说话…" required maxlength="1500"></textarea><div class="flex spread wrap">' +
+      '<div class="flex">' + btn('quiz',ic('star',16) + '出题','outline') +
+      '<button type="button" id="voiceAsk" class="outline voice-btn" title="按住说话提问（支持中文语音转写）">🎤 说话</button></div>' +
+      '<button class="primary">提问 ' + ic('arrow') + '</button></div></form>'
     $('#query').value = current.draft || ''
     $('#query').oninput = e => { current.draft = e.target.value }
     $('#askForm').onsubmit = e => { e.preventDefault(); ask(false) }
     $('#query').onkeydown = e => {
       if (e.key === 'Enter' && !e.isComposing && !e.shiftKey) { e.preventDefault(); $('#askForm').requestSubmit() }
+    }
+    const voiceBtn = $('#voiceAsk')
+    if (voiceBtn) {
+      let baseDraft = ''
+      bindHoldToSpeak(voiceBtn, {
+        onStart() {
+          baseDraft = $('#query').value.trim()
+          voiceBtn.textContent = '🔴 聆听中…'
+          status('正在语音转写（支持按住说话或轻点开麦）…')
+        },
+        onInterim(preview) {
+          const next = baseDraft ? baseDraft + ' ' + preview : preview
+          $('#query').value = current.draft = next
+        },
+        onResult({ transcript }) {
+          const next = baseDraft ? baseDraft + ' ' + transcript : transcript
+          $('#query').value = current.draft = next
+          $('#query').focus()
+          status('语音转写完成，按回车即可带着当前位置上下文提问。')
+        },
+        onEnd() {
+          voiceBtn.textContent = '🎤 说话'
+        },
+        onError(msg) {
+          status(msg, true)
+        }
+      })
     }
     conversation()
   }

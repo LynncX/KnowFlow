@@ -285,3 +285,4 @@ dialog#lightbox::backdrop { background: rgba(24, 28, 42, 0.92); }
   .kf-alias-form { grid-template-columns: minmax(0, 1fr); }
   .md-sheet { height: 52dvh; padding: 14px; }
 }
+.voice-btn.recording { background: #ffe3e6 !important; color: #b42336 !important; border-color: #f4a3ad !important; }
