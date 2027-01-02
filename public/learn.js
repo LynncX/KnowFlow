@@ -187,13 +187,15 @@ function progress(i) {
 }
 function material(i, n) {
   const pdf = i.kind === 'pdf', md = i.kind === 'markdown'
-  const metaText = pdf ? i.pages + ' 页' : md ? (i.sections || i.chunks || 1) + ' 节笔记' : clock(i.duration) + (i.captions ? ' · 有字幕' : ' · 无字幕')
+  const videoTag = i.captions ? ' · 有字幕' : i.transcript ? ' · 有语音转写' : ' · 无字幕'
+  const metaText = pdf ? i.pages + ' 页' : md ? (i.sections || i.chunks || 1) + ' 节笔记' : clock(i.duration) + videoTag
   return '<div class="row material"><input type="checkbox" data-select="' + i.id + '" aria-label="选入路径 ' + esc(i.name) + '" ' +
     (selected.has(i.id) ? 'checked' : '') + '>' + btn('open:' + i.id, art(n, md ? 'pdf' : i.kind) +
     '<div class="desc"><strong>' + esc(i.name) + '</strong><p>' + esc(i.series || (pdf ? 'PDF' : md ? 'Markdown 笔记' : '视频')) +
     ' · ' + metaText +
     '</p><span id="progress-' + i.id + '">' + progress(i) + '</span></div>', 'lesson') +
-    (!pdf && !md ? btn('subtitle:' + i.id,'字幕','quiet','导入或替换字幕') : '') + btn('delete:' + i.id,ic('close',16),'quiet','删除资料') + '</div>'
+    (!pdf && !md ? btn('subtitle:' + i.id,'字幕','quiet','导入或替换字幕') + btn('transcribe:' + i.id, i.transcript ? '重转写' : '🎙 转写','quiet','ASR 语音转写或导入 Whisper 转写 JSON') : '') +
+    btn('delete:' + i.id,ic('close',16),'quiet','删除资料') + '</div>'
 }
 function materials() {
   const groups = [...new Set(library.items.map(i => i.series).filter(Boolean))]
@@ -344,7 +346,7 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
       btn('next','下一页','outline') + btn('zoom','放大','quiet') + btn('living-lab','✦ 生成实验','outline','根据当前页生成专属交互实验') + btn('living-offline','离线示例 · 根轨迹','quiet') + '<a id="original" target="_blank" rel="noopener">原 PDF ↗</a></div>' +
       '<div id="sheet"><div class="paper"><img id="scan" alt="PDF 当前页"><div id="match" hidden></div><div id="annotations" aria-hidden="true"></div></div></div>' :
       md ? '<div class="pageTools"><select id="md-section" aria-label="选择章节"></select><a id="original" target="_blank" rel="noopener">原文件 ↗</a></div><div id="md-sheet" class="md-sheet"><p class="blank">正在加载笔记…</p></div>' :
-      '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div>') :
+      '<video controls playsinline preload="metadata" id="media"></video><div id="clip"></div><div id="video-transcript" class="video-transcript"></div>') :
       '<p>原资料已删除，答题记录仍可查看。</p>') +
     (current.step ? '<div class="hint"><strong>' + esc(anchor.title) + '</strong><p>' + esc(anchor.reason || anchor.text || '') + '</p></div>' : '') +
     '</section><div id="cw-handle" title="拖动调节宽度"></div><section class="companion"><div id="tabs" class="tabs"></div><div id="content"></div></section></div>' +
@@ -396,9 +398,29 @@ function openReader(id, anchor = {}, mode = 'chat', quiz, attempt) {
     }
     player.src = source(id) + '/file'
     if (anchor.end) $('#clip').innerHTML = '推荐片段 · ' + where(anchor) + '　到结尾自动暂停，点击播放可继续。'
+    loadVideoTranscript(id)
     locate()
   }
   tutor()
+}
+async function loadVideoTranscript(id) {
+  const host = $('#video-transcript')
+  if (!host) return
+  try {
+    const data = await request(source(id) + '/transcript')
+    if (current?.id !== id || !$('#video-transcript')) return
+    const rows = data.source === 'captions' ? data.captions : data.segments
+    if (!rows?.length) {
+      host.innerHTML = '<div class="vt-bar"><span>当前视频无字幕/语音转写</span>' +
+        btn('transcribe:' + id, '🎙 生成 / 导入语音转写', 'outline') + '</div>'
+      return
+    }
+    const label = data.source === 'captions' ? '字幕时间轴' : 'ASR 语音转写时间轴'
+    host.innerHTML = '<details open><summary>' + label + ' · ' + rows.length + ' 段（点击跳转）</summary>' +
+      '<div class="vt-list">' + rows.slice(0, 300).map(r =>
+        '<button type="button" class="vt-row" data-a="seek:' + Math.floor(r.start) + '"><time>' + clock(r.start) + '</time><span>' + esc(r.text) + '</span></button>'
+      ).join('') + '</div></details>'
+  } catch {}
 }
 let handoffTimer
 function locate() {
@@ -1446,6 +1468,42 @@ document.addEventListener('click', e => {
         return '字幕已保存。'
       })
       file.click()
+      break
+    }
+    case 'seek': {
+      const player = $('#media')
+      if (player) {
+        player.currentTime = Number(id) || 0
+        player.play?.().catch(() => {})
+      }
+      break
+    }
+    case 'transcribe': {
+      if (library.asrEnabled) {
+        run('正在进行 ASR 语音转写并重建索引…', async () => {
+          const updated = await post('media/' + id + '/transcribe', {})
+          Object.assign(item(id), updated)
+          if (current?.id === id) loadVideoTranscript(id)
+          else render()
+          return '语音转写完成，共 ' + updated.segmentCount + ' 段，已写入跨资料与视频检索索引。'
+        })
+      } else {
+        const file = document.createElement('input')
+        file.type = 'file'
+        file.accept = '.json,.srt,.vtt'
+        file.onchange = () => run('正在导入语音转写并重建索引…', async () => {
+          const f = file.files[0]
+          if (!f) return
+          if (f.size > 4 * 1024 * 1024) throw Error('转写文件超过 4 MiB')
+          const text = await f.text()
+          const updated = await post('media/' + id + '/transcribe', { text })
+          Object.assign(item(id), updated)
+          if (current?.id === id) loadVideoTranscript(id)
+          else render()
+          return '已导入 ' + updated.segmentCount + ' 段语音转写，检索与时间点问答已生效。'
+        })
+        file.click()
+      }
       break
     }
     case 'delete':

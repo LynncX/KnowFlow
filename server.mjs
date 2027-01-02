@@ -21,6 +21,7 @@ import { KnowFlowStore } from './legacy/db.mjs';
 import { LearnerEngine } from './legacy/learner.mjs';
 import { SyncEngine, isPrivateHost, listLanAddresses } from './legacy/sync.mjs';
 import { generateExperiment } from './legacy/experiment.mjs';
+import { asrStatus, createTranscriber, parseTranscriptPayload } from './legacy/asr.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const types = {
@@ -75,7 +76,9 @@ async function serveFile(req, res, path, type) {
 
 export async function makeServer({ directory = join(root, '.knowflow'), complete = configuredAI(process.env),
     aiEnabled = Boolean(complete), now = Date.now, renderPage = pageImage, pageCacheBytes,
-    allowLan = process.env.KNOWFLOW_LAN === '1' } = {}) {
+    allowLan = process.env.KNOWFLOW_LAN === '1', transcribe = null } = {}) {
+  const runTranscribe = typeof transcribe === 'function' ? transcribe : createTranscriber(process.env);
+  const asr = asrStatus(process.env, transcribe);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const presets = new Map();
   const file = await readFile(join(directory, 'providers.json'), 'utf8').catch(error => {
@@ -112,7 +115,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
   for (const item of library.values()) startIndex(item, pathOf(item), { onIndexed: syncIndexed });
   const suggested = new WeakMap();
   function summary(item) {
-    const { id, name, kind, pages, duration, cues, sections, outline, series, sha256, chunkCount } = item;
+    const { id, name, kind, pages, duration, cues, transcript, transcriptMeta, sections, outline, series, sha256, chunkCount } = item;
     const status = indexStatus(item);
     if (pages && !suggested.has(item)) suggested.set(item, suggestions(pages));
     const skillPages = suggested.get(item);
@@ -121,6 +124,8 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       pages: pages?.length,
       duration,
       captions: cues?.length ?? 0,
+      transcript: transcript?.length ?? 0,
+      transcriptMeta: transcriptMeta || undefined,
       sections: sections?.length,
       chunks: chunkCount,
       series: series ?? '',
@@ -131,7 +136,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       suggestedPages: skillPages?.[defaultSkill],
       skillPages,
       indexStatus: status,
-      hasText: Boolean(pages?.some(Boolean) || cues?.length || sections?.length || status.done)
+      hasText: Boolean(pages?.some(Boolean) || cues?.length || transcript?.length || sections?.length || status.done)
     };
   }
   const get = id => library.get(id) ?? fail(404, '资料不存在或已删除。');
@@ -344,7 +349,8 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         const series = words(url.searchParams.get('series') || url.searchParams.get('course'), 200);
         const list = [...library.values()].filter(i => !series || i.series === series);
         return json(res, 200, {
-          aiEnabled, presets: [...presets].map(([name, { model }]) => ({ name, model })),
+          aiEnabled, asrEnabled: asr.configured, asrMode: asr.mode,
+          presets: [...presets].map(([name, { model }]) => ({ name, model })),
           items: list.map(summary)
         });
       }
@@ -480,7 +486,7 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         }) : null;
         return json(res, 200, { ...record, ...(learningUpdate ? { learningUpdate } : {}) });
       }
-      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|objects|captions|search|chunks|content))?$/.exec(p);
+      const match = /^\/api\/media\/([\da-f-]{36})(?:\/(file|page|text|objects|captions|transcript|transcribe|search|chunks|content))?$/.exec(p);
       if (match && (method === 'GET' || method === 'HEAD') && match[2] === 'file') {
         const item = get(match[1]);
         return await serveFile(req, res, pathOf(item), types[item.ext]);
@@ -528,6 +534,21 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         const item = get(match[1]);
         return json(res, 200, { id: item.id, name: item.name, chunks: store.getMaterialChunks(item.id) });
       }
+      if (match && method === 'GET' && match[2] === 'transcript') {
+        const item = get(match[1]);
+        if (item.kind !== 'video') fail(400, '仅视频资料支持读取语音转写。');
+        const hasCaptions = (item.cues?.length ?? 0) > 0;
+        const hasAsr = (item.transcript?.length ?? 0) > 0;
+        return json(res, 200, {
+          id: item.id,
+          name: item.name,
+          duration: item.duration,
+          source: hasCaptions ? 'captions' : hasAsr ? 'asr' : 'none',
+          captions: item.cues ?? [],
+          segments: item.transcript ?? [],
+          meta: item.transcriptMeta ?? null
+        });
+      }
       if (match && method === 'GET' && match[2] === 'content') {
         const item = get(match[1]);
         if (item.kind !== 'markdown') fail(400, '仅文本/Markdown 资料支持读取正文片段。');
@@ -572,8 +593,9 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
       const sample = method === 'POST' && p === '/api/media/sample';
       const upload = sample || (method === 'POST' && p === '/api/media');
       const caption = match && method === 'POST' && match[2] === 'captions';
+      const transcribeReq = match && method === 'POST' && match[2] === 'transcribe';
       const remove = match && method === 'DELETE' && !match[2];
-      if (!(upload || caption || remove)) fail(404, '页面或接口不存在。');
+      if (!(upload || caption || transcribeReq || remove)) fail(404, '页面或接口不存在。');
       if (writing || generating) fail(409, '另一个任务正在运行，请稍后重试。');
       writing = true;
       try {
@@ -616,6 +638,32 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
           const next = await save({ ...item, cues });
           startIndex(next, pathOf(next), { onIndexed: syncIndexed });
           return json(res, 200, summary(next));
+        }
+        if (transcribeReq) {
+          if (item.kind !== 'video') fail(400, '仅视频支持语音转写。');
+          const data = await body(req, 4 * 1024 * 1024);
+          let segments = [];
+          let transcriptMeta = { mode: 'imported', createdAt: now() };
+          if (data.segments !== undefined || typeof data.text === 'string') {
+            segments = parseTranscriptPayload(data.segments ?? data.text, item.duration);
+            if (data.meta && typeof data.meta === 'object') {
+              transcriptMeta = { ...transcriptMeta, ...data.meta, createdAt: now() };
+            }
+          } else {
+            const result = await runTranscribe(pathOf(item), item, {
+              language: words(data.language, 24) || undefined,
+              baseUrl: words(data.baseUrl, 400) || undefined,
+              apiKey: words(data.apiKey, 400) || undefined,
+              model: words(data.model, 120) || undefined
+            });
+            segments = parseTranscriptPayload(result?.segments ?? result, item.duration);
+            transcriptMeta = result?.meta ?? { mode: asr.mode, model: asr.model, createdAt: now() };
+          }
+          if (!segments.length) fail(422, '未能提取有效的时间戳语音转写片段。');
+          stopIndex(item);
+          const next = await save({ ...item, transcript: segments, transcriptMeta });
+          startIndex(next, pathOf(next), { onIndexed: syncIndexed });
+          return json(res, 200, { ...summary(next), segmentCount: segments.length, segments });
         }
         // Hide the original before the first asynchronous deletion step.
         stopIndex(item);

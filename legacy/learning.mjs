@@ -1,6 +1,7 @@
 import { words, imageBlock, textBlock, checkPlan, checkQuiz } from './ai.mjs';
 import { blocksInstruction, checkBlocks, mathTextToHtml } from './components.mjs';
-import { searchMedia, pageText, frameText, pageImage, frameImage, transcript } from './media.mjs';
+import { searchMedia, pageText, frameText, pageImage, frameImage, spokenText } from './media.mjs';
+import { formatTimestampZh } from './asr.mjs';
 
 function fail(status, message) { throw Object.assign(new Error(message), { status }); }
 
@@ -28,7 +29,10 @@ async function candidates(items, pathOf, query, limit, store = null) {
       const mapped = item.kind === 'pdf'
         ? { page: hit.page, title: hit.headingPath, text: hit.text, score: hit.score, source: 'index' }
         : item.kind === 'video'
-          ? { start: hit.start, end: hit.end, title: hit.headingPath, text: hit.text, score: hit.score, source: 'captions' }
+          ? {
+              start: hit.start, end: hit.end, title: hit.headingPath, text: hit.text, score: hit.score,
+              source: item.cues?.length ? 'captions' : item.transcript?.length ? 'asr' : 'frame'
+            }
           : { section: hit.section, title: hit.headingPath, text: hit.text, score: hit.score, source: 'markdown' };
       const k = keyOf(item.id, mapped);
       if (!seen.has(k)) {
@@ -101,7 +105,7 @@ export async function learn(mode, data, { get, pathOf, history, complete, onQuiz
         const sec = (item.sections ?? []).find(s => s.section === section) ?? item.sections?.[0];
         text = words(sec?.text ?? '', 7000);
       } else {
-        text = transcript(item.cues, time - 35, time + 35, 5000);
+        text = spokenText(item, time - 35, time + 35, 5000).text;
         if (textOnly) {
           const ocr = await frameText(item, pathOf(item), time);
           if (ocr) text += '\n画面 OCR：' + ocr.slice(0, 2000);
@@ -127,9 +131,11 @@ export async function learn(mode, data, { get, pathOf, history, complete, onQuiz
     else sources.push(source);
     const label = pdf ? 'PDF 第 ' + page + ' 页'
       : md ? '笔记 ' + (section || '')
-        : focused ? '视频当前位置 ' + time.toFixed(1) + ' 秒' : start + '–' + end + ' 秒';
-    const evidenceType = (pdf || md) ? '' : focused ? '当前位置字幕/画面' :
-      hit.source === 'captions' ? '字幕' : hit.source === 'frame' ? '画面 OCR' : '画面';
+        : focused ? `视频当前位置 ${formatTimestampZh(time)} (${time.toFixed(1)} 秒)`
+          : `${formatTimestampZh(start)}–${formatTimestampZh(end)} (${start}–${end} 秒)`;
+    const evidenceType = (pdf || md) ? ''
+      : focused ? (item.cues?.length ? '当前位置字幕/画面' : item.transcript?.length ? '当前位置语音转写/画面' : '当前位置画面')
+        : hit.source === 'captions' ? '字幕' : hit.source === 'asr' ? '语音转写' : hit.source === 'frame' ? '画面 OCR' : '画面';
     const parts = [textBlock(anchor + ' | doc ' + (items.indexOf(item) + 1) + ' | ' + label + ' | ' + evidenceType +
       (ref.maxPage ? '结束页上限 ' + ref.maxPage + ' | ' : '') +
       source.title + '：' + (text || '无正文') + (bytes?.length ? '（附图）' : ''))];
@@ -207,7 +213,7 @@ export async function learn(mode, data, { get, pathOf, history, complete, onQuiz
         };
   function request(allowTools) {
     const parts = [textBlock(JSON.stringify(intro)), ...[...blocks.values()].flat()];
-    const instruction = tasks[mode] + '视频无字幕时只依据画面或画面 OCR，不推测讲解。目录标题不是正文。过往记录只用于调整难度，不作为资料事实。' +
+    const instruction = tasks[mode] + '视频无字幕且无语音转写时只依据画面或画面 OCR，不推测讲解；有语音转写或字幕时可引用具体时间点（如第 X 分 Y 秒）。目录标题不是正文。过往记录只用于调整难度，不作为资料事实。' +
       (planning ? '' : 'a1 是当前位置，其余为检索补充。') + (allowTools ? tools : '根据已有材料直接作答。') + (components ? blocksInstruction : '');
     return Promise.resolve(complete(instruction, images ? parts : parts.map(part => part.text).join('\n'),
         value => allowTools && Array.isArray(value?.lookup) && value.lookup.length ? { lookup: value.lookup.slice(0, 3) } : validate(value),
