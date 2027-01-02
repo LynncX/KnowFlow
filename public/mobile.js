@@ -45,6 +45,7 @@ let capturedImageData = '';
 let revealed = false;
 let revealedCardId = '';
 let sessionDone = 0;
+let previewBlobUrl = '';
 
 $('#m-search-btn').innerHTML = icon(4);
 
@@ -134,11 +135,19 @@ async function syncNow(silent = false) {
     if (pendingOps.length) {
       const regular = pendingOps.filter(op => op.type !== 'capture');
       const captures = pendingOps.filter(op => op.type === 'capture');
-      if (regular.length) {
+      // Group offline ops by the learnerId active when each op was recorded,
+      // preventing cross-profile corruption if the user switched profiles offline.
+      const byLearner = new Map();
+      for (const op of regular) {
+        const lid = op.learnerId || learnerId;
+        if (!byLearner.has(lid)) byLearner.set(lid, []);
+        byLearner.get(lid).push(op);
+      }
+      for (const [lid, ops] of byLearner) {
         await apiFetch('/api/sync/push', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ learnerId, operations: regular })
+          body: JSON.stringify({ learnerId: lid, operations: ops })
         });
       }
       for (const cap of captures) {
@@ -163,7 +172,12 @@ async function syncNow(silent = false) {
 }
 
 function enqueueOp(op) {
-  pendingOps.push({ opId: `mob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, timestamp: Date.now(), ...op });
+  pendingOps.push({
+    opId: `mob_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    timestamp: Date.now(),
+    learnerId: getLearner(),
+    ...op
+  });
   saveJson(STORE_QUEUE, pendingOps);
   updateHeaderStatus();
 }
@@ -348,13 +362,22 @@ async function runFullTextSearch(q) {
   }
 }
 
+function releasePreviewBlob() {
+  if (previewBlobUrl) {
+    URL.revokeObjectURL(previewBlobUrl);
+    previewBlobUrl = '';
+  }
+}
+
 async function openPreview({ materialId, kind, page, section }) {
   const dlg = $('#m-preview');
   const mat = (bundle?.materials ?? []).find(m => m.id === materialId);
   const k = kind || mat?.kind || (page ? 'pdf' : 'markdown');
+  releasePreviewBlob();
   dlg.innerHTML = `<div class="dlg-head"><strong>${esc(cleanName(mat?.name || '原出处预览'))}</strong>
     <button type="button" class="dlg-close" id="m-close-prev">关闭</button></div><div id="m-prev-body"><p class="muted">加载中…</p></div>`;
   if (!dlg.open) dlg.showModal();
+  dlg.onclose = releasePreviewBlob;
   dlg.querySelector('#m-close-prev').onclick = () => dlg.close();
   const body = dlg.querySelector('#m-prev-body');
   try {
@@ -363,12 +386,13 @@ async function openPreview({ materialId, kind, page, section }) {
       const pagePath = `/api/media/${materialId}/page?n=${p}`;
       const res = await fetch(apiBase() + pagePath, { headers: headers() });
       if (!res.ok) throw new Error('无法加载页面，查看高清页图需联网');
-      const url = apiBase() ? apiBase() + pagePath : pagePath;
+      // Use authenticated blob URL so LAN Android WebView doesn't 401 on <img> requests without Bearer header.
+      previewBlobUrl = URL.createObjectURL(await res.blob());
       body.innerHTML = `<div class="prev-nav">
         <button type="button" id="m-prev-p" ${p <= 1 ? 'disabled' : ''}>上一页</button>
         <small>第 ${p} / ${mat?.pages || '?'} 页</small>
         <button type="button" id="m-next-p" ${mat?.pages && p >= mat.pages ? 'disabled' : ''}>下一页</button>
-      </div><img src="${url}" alt="第 ${p} 页">`;
+      </div><img src="${previewBlobUrl}" alt="第 ${p} 页">`;
       body.querySelector('#m-prev-p').onclick = () => openPreview({ materialId, kind: 'pdf', page: p - 1 });
       body.querySelector('#m-next-p').onclick = () => openPreview({ materialId, kind: 'pdf', page: p + 1 });
       posMap[materialId] = p;
@@ -527,7 +551,8 @@ async function submitReviewAction({ cardId, rating, selectedOption }) {
   const card = (bundle?.reviewQueue?.items ?? []).find(c => c.cardId === cardId);
   const op = { type: 'review_submit', cardId, ...(rating ? { rating } : {}), ...(Number.isInteger(selectedOption) ? { selectedOption } : {}) };
   if (card) {
-    const isMiss = rating === 1 || rating === 2 || (Number.isInteger(selectedOption) && Number.isInteger(card.answer) && selectedOption !== card.answer);
+    // Only rating === 1 (Again / 忘了) stays in immediate re-practice; Hard (2) schedules next day per FSRS.
+    const isMiss = rating === 1 || (Number.isInteger(selectedOption) && Number.isInteger(card.answer) && selectedOption !== card.answer);
     card.isDue = isMiss;
     if (!isMiss) sessionDone += 1;
     saveJson(STORE_CACHE, bundle);
