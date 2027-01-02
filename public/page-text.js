@@ -135,12 +135,80 @@ function button(label, action) {
   return close;
 }
 
-// Announce selections with their page so downstream interactions (issue #5)
-// can anchor them without touching the viewer internals.
+// Announce selections with their page, normalized rects, and local context
+// so downstream interactions (issue #5) can anchor highlights and notes cleanly.
+function collectSelectionAnchor(container) {
+  const sel = getSelection?.();
+  const text = String(sel ?? '').trim();
+  if (!text) return null;
+
+  const rects = [];
+  const allSpans = [...container.querySelectorAll('.page-text span:not(.low)')];
+  const selectedSpans = allSpans.filter(span => span.classList.contains('sel'));
+  let prefix = '';
+  let suffix = '';
+
+  if (selectedSpans.length) {
+    for (const span of selectedSpans) {
+      const x = parseFloat(span.style.left) / 100;
+      const y = parseFloat(span.style.top) / 100;
+      const w = parseFloat(span.style.width) / 100;
+      const h = parseFloat(span.style.height) / 100;
+      if ([x, y, w, h].every(Number.isFinite) && w > 0 && h > 0) {
+        rects.push([
+          Number(Math.min(1, Math.max(0, x)).toFixed(4)),
+          Number(Math.min(1, Math.max(0, y)).toFixed(4)),
+          Number(Math.min(1, Math.max(0, w)).toFixed(4)),
+          Number(Math.min(1, Math.max(0, h)).toFixed(4))
+        ]);
+      }
+    }
+    const firstIdx = allSpans.indexOf(selectedSpans[0]);
+    const lastIdx = allSpans.indexOf(selectedSpans[selectedSpans.length - 1]);
+    if (firstIdx > 0) {
+      prefix = allSpans.slice(Math.max(0, firstIdx - 2), firstIdx).map(s => s.textContent).join(' ').slice(-60);
+    }
+    if (lastIdx >= 0 && lastIdx < allSpans.length - 1) {
+      suffix = allSpans.slice(lastIdx + 1, lastIdx + 3).map(s => s.textContent).join(' ').slice(0, 60);
+    }
+  } else if (sel?.rangeCount) {
+    const paper = container.querySelector('.paper');
+    const base = paper?.getBoundingClientRect();
+    if (base && base.width > 0 && base.height > 0) {
+      for (const r of sel.getRangeAt(0).getClientRects()) {
+        if (r.width <= 0 || r.height <= 0) continue;
+        const x = (r.left - base.left) / base.width;
+        const y = (r.top - base.top) / base.height;
+        const w = r.width / base.width;
+        const h = r.height / base.height;
+        if (x >= 0 && y >= 0 && x <= 1 && y <= 1) {
+          rects.push([
+            Number(x.toFixed(4)),
+            Number(y.toFixed(4)),
+            Number(Math.min(1 - x, w).toFixed(4)),
+            Number(Math.min(1 - y, h).toFixed(4))
+          ]);
+        }
+      }
+    }
+  }
+
+  return { text, rects, prefix, suffix };
+}
+
 export function bindPageSelection(container, getPage) {
-  container.addEventListener('mouseup', () => {
-    const text = String(getSelection?.() ?? '').trim();
-    if (!text) return;
-    container.dispatchEvent(new CustomEvent('pageselection', { detail: { page: getPage(), text }, bubbles: true }));
-  });
+  let lastEmitAt = 0;
+  const emit = () => {
+    const now = Date.now();
+    if (now - lastEmitAt < 60) return;
+    const anchor = collectSelectionAnchor(container);
+    if (!anchor) return;
+    lastEmitAt = now;
+    container.dispatchEvent(new CustomEvent('pageselection', {
+      detail: { page: getPage(), ...anchor },
+      bubbles: true
+    }));
+  };
+  container.addEventListener('mouseup', emit);
+  container.addEventListener('touchend', () => setTimeout(emit, 40), { passive: true });
 }
