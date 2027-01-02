@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, {after} from 'node:test'
 import assert from 'node:assert/strict'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
@@ -8,9 +8,14 @@ import {openRuntime} from '../index.mjs'
 import {openStore} from '../core/store.mjs'
 import {journal} from '../core/events.mjs'
 
-function filename(t) {
+const tempDirs = []
+after(() => {
+  for (const dir of tempDirs) rmSync(dir,{force:true,recursive:true})
+})
+
+function filename() {
   const dir = mkdtempSync(join(tmpdir(),'kf-'))
-  t.after(() => rmSync(dir,{force:true,recursive:true}))
+  tempDirs.push(dir)
   return join(dir,'library.sqlite')
 }
 
