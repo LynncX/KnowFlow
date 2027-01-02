@@ -187,6 +187,8 @@ export async function makeServer({ directory = join(root, '.knowflow'), complete
         '/mobile': ['mobile.html', 'text/html'],
         '/mobile.js': ['mobile.js', 'text/javascript'],
         '/mobile.css': ['mobile.css', 'text/css'],
+        '/sw.js': ['sw.js', 'text/javascript'],
+        '/voice-input.js': ['voice-input.js', 'text/javascript'],
         '/manifest.json': ['manifest.json', 'application/manifest+json'],
         '/demo': ['demo.html', 'text/html'],
         '/demo.css': ['demo.css', 'text/css'],

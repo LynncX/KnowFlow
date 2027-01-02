@@ -1,6 +1,7 @@
 // Offline-first mobile companion app for Android WebView & mobile browsers.
 // Pocket UI: handoff hero, offline FSRS flashcards, camera capture, LAN pairing,
-// cross-material FTS search, and PDF/Markdown preview with reading position memory.
+// cross-material FTS search, voice notes, PWA offline shell, and PDF/Markdown preview.
+import { bindHoldToSpeak } from './voice-input.js';
 
 const STORE_CFG = 'knowflow-mobile-cfg-v1';
 const STORE_CACHE = 'knowflow-mobile-bundle-v1';
@@ -263,7 +264,10 @@ function renderCapture() {
       </label>
       <input name="title" placeholder="标题" maxlength="100" aria-label="标题">
       <input name="series" placeholder="课程 / 系列（默认：移动现场采集）" maxlength="80" aria-label="所属课程">
-      <textarea name="noteText" rows="6" placeholder="记下想法或疑问…" aria-label="随手笔记"></textarea>
+      <textarea name="noteText" rows="6" placeholder="记下想法或疑问，或按住下方语音记笔记…" aria-label="随手笔记"></textarea>
+      <div class="line" style="margin:8px 0">
+        <button type="button" id="m-voice-note" class="pill voice-btn" style="position:static;flex:1">🎤 按住说话记笔记</button>
+      </div>
       <button type="submit" class="primary">保存到资料库</button>
     </form>
     ${recent.length ? `<div class="row" style="margin-top:14px"><h2>最近采集</h2><small>${recent.length} 条</small></div>
@@ -476,6 +480,30 @@ function bindForms() {
   }
   const capForm = $('#m-capture-form');
   if (capForm) {
+    const voiceBtn = $('#m-voice-note');
+    const noteArea = capForm.querySelector('textarea[name="noteText"]');
+    if (voiceBtn && noteArea) {
+      let baseText = '';
+      bindHoldToSpeak(voiceBtn, {
+        onStart() {
+          baseText = noteArea.value.trim();
+          voiceBtn.textContent = '🔴 正在聆听，松开结束…';
+        },
+        onInterim(preview) {
+          noteArea.value = baseText ? `${baseText}\n${preview}` : preview;
+        },
+        onResult({ transcript }) {
+          noteArea.value = baseText ? `${baseText}\n${transcript}` : transcript;
+          toast('语音转写已完成，可直接保存或补充编辑');
+        },
+        onEnd() {
+          voiceBtn.textContent = '🎤 按住说话记笔记';
+        },
+        onError(msg) {
+          toast(msg, true);
+        }
+      });
+    }
     capForm.onsubmit = async e => {
       e.preventDefault();
       const fd = new FormData(capForm);
@@ -588,6 +616,10 @@ window.addEventListener('offline', () => {
   if (tab === 'sync') render(true);
   toast('已进入离线模式，复习与采集会继续缓存');
 });
+
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+}
 
 render();
 syncNow(true);
